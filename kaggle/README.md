@@ -60,6 +60,13 @@ Bật lại khi đổi `load_audio`, `score_export`, `metrics` hoặc model.
 **Version 2**: Add Input → Your Work → output của version 1. Cell 0: `PREV_RUN = "/kaggle/input/<output v1>"`.
 - Cell 3 chép `runs/` và `scores/` của version 1. `--resume auto` nạp `last.pt` rồi chạy tiếp từ đúng epoch.
 - Kiểm tra: `log.csv` phải **liền mạch** (epoch 0, 1 từ v1, rồi 2, 3 từ v2, không trùng, không mất).
+  Nếu v1 chỉ kịp 1 epoch (như lần chạy thử 27/11) thì v2 chạy epoch 1, 2.
+- Cảnh báo "config khác `last.pt`" khi resume là **vô hại** nếu chỉ khác đường dẫn dữ liệu (`/kaggle/input/...` ↔ `/tmp/la_npy/...`).
+  Khác bất kỳ thứ gì khác (batch, lr, model) thì dừng lại kiểm tra.
+
+**Đo tốc độ GPU (`RUN_SPEED_PROBE = True`, Cell 1a).** Chạy model trên audio ngẫu nhiên đặt sẵn trên GPU 0 (không đọc ổ đĩa),
+in số mẫu/s khi train (batch 24) và khi chấm (batch 24, 64), ở hai chế độ cuDNN:
+`det` (deterministic, như train hiện tại) và `bench` (`cudnn.benchmark`). Chỉ đo, không đổi cách train.
 
 Mang về các thứ sau rồi đưa cho `experiment-auditor`:
 - tốc độ chép ở Cell 1b (file/s, thời gian chép);
