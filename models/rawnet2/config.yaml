@@ -1,0 +1,28 @@
+# RawNet2 — hyperparam copy từ clovaai/aasist config/RawNet2_baseline.conf
+# (commit a04c9863f63d44471dde8a6abcb3b082b07cd1d1). Không có pretrained chính thức -> train từ đầu.
+# Quy ước chung (CE [0.1, 0.9], 100 epoch, patience 10, chọn theo dev EER) là hằng số trong
+# common/train.py, KHÔNG đặt ở đây. Đường dẫn dữ liệu truyền qua CLI.
+model:
+  name: rawnet2
+  class: models.rawnet2.model:RawNet2
+  args:
+    first_conv: 1024        # độ dài bộ lọc sinc (số lẻ hóa thành 1025 trong SincConv)
+    in_channels: 1
+    filts: [20, [20, 20], [20, 128], [128, 128]]
+    blocks: [2, 4]          # có trong .conf gốc, Model không dùng
+    nb_fc_node: 1024
+    gru_node: 1024
+    nb_gru_layer: 3
+
+train:
+  batch_size: 32
+  num_workers: 2
+
+optim:
+  optimizer: adam
+  base_lr: 1.0e-4
+  lr_min: 5.0e-6
+  betas: [0.9, 0.999]
+  weight_decay: 1.0e-4
+  amsgrad: false
+  scheduler: cosine         # theo step, tổng = MAX_EPOCHS * steps_per_epoch (như clovaai)
