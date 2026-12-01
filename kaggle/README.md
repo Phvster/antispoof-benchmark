@@ -75,10 +75,10 @@ Mang về các thứ sau rồi đưa cho `experiment-auditor`:
 
 ## 3. Train thật (`TRIAL_RUN = False`)
 
-- `--max_minutes 660`. Phiên Save & Run All tối đa 12 giờ, chia như sau:
-  - 660 phút train;
-  - khoảng 15 phút chấm pretrained (chỉ ở phiên đầu);
-  - phần còn lại để xuất điểm.
+- Phiên Save & Run All tối đa 12 giờ. Notebook tính giờ từ đầu phiên: train phải xong trước phút 660 (`TRAIN_DEADLINE`),
+  tức là thời gian chép dữ liệu đã được trừ vào ngân sách `--max_minutes`.
+- Run xong mà phiên còn dưới 180 phút (`EXPORT_NEEDS`) thì Cell 5 không xuất điểm. Chạy thêm một version với `PREV_RUN`
+  là version đó: train tự bỏ qua, chỉ xuất điểm.
 - `--max_minutes` chỉ chặn việc **bắt đầu** epoch mới. Epoch đang chạy dở sẽ chạy hết, nên đừng tăng quá 660.
 - Resume như version 2 ở trên. Lặp lại tới khi `run_status.json` là `finished` hoặc `early_stopped`. Sau đó chạy seed 2
   bằng `SEEDS = [2]`.
