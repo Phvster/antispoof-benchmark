@@ -7,4 +7,5 @@ forward(x) = logits[:,1] - logits[:,0] (điểm cao = thật); tests/test_models
 REGISTRY = {
     "aasist_l": "models.aasist_l.model:AASISTL",
     "rawnet2": "models.rawnet2.model:RawNet2",  # B
+    "aasist": "models.aasist.model:AASIST",  # B
 }
