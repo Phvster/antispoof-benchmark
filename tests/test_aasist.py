@@ -87,18 +87,22 @@ def test_label_direction_logits_equal_clovaai_output(model):
 
 
 def test_train_mode_matches_original(model):
+    """Chế độ train (dropout, BN theo batch) vẫn trùng bản gốc. no_grad + batch 2 để vừa RAM máy local:
+    no_grad không đổi hành vi train-mode (dropout/BN vẫn chạy kiểu train), chỉ không giữ đồ thị gradient."""
     ours = copy.deepcopy(model).train()
     m_ref = ref_model_with_same_weights(ours).train()
     torch.manual_seed(5)
-    x = torch.randn(3, NB_SAMP) * 0.1
-    torch.manual_seed(9)
-    out = ours.logits(x)
-    torch.manual_seed(9)
-    _, out_ref = m_ref(x)
+    x = torch.randn(2, NB_SAMP) * 0.1
+    with torch.no_grad():
+        torch.manual_seed(9)
+        out = ours.logits(x)
+        torch.manual_seed(9)
+        _, out_ref = m_ref(x)
     torch.testing.assert_close(out, out_ref, atol=1e-6, rtol=0)
 
 
-@pytest.mark.parametrize("n", [NB_SAMP // 3, NB_SAMP * 2 + 123])
+# Chế độ cả file: một đoạn ngắn hơn cửa sổ và một đoạn dài hơn cửa sổ (không cần quá dài để kiểm độ dài thay đổi)
+@pytest.mark.parametrize("n", [NB_SAMP // 3, NB_SAMP + 4123])
 def test_full_mode_variable_length(model, n):
     with torch.no_grad():
         s = model(torch.randn(1, n) * 0.1)
