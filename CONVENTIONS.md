@@ -34,6 +34,14 @@ Nếu file này khác tài liệu đó → tài liệu thắng; cập nhật l�
 - Chọn checkpoint theo **dev EER** (tính ở chế độ cửa sổ). Tối đa 100 epoch, dừng sớm sau 10 epoch dev EER không giảm.
 - Weighted CE như code AASIST: 0,1 cho giả (nhãn 0), 0,9 cho thật (nhãn 1, lớp ít) → tensor `[0.1, 0.9]`.
 - Augmentation: A0 = không; A1 = RawBoost (cấu hình 3) + Opus 8–32 kbps + MUSAN SNR 5–20 dB. Báo riêng.
+  Chi tiết A1 (A và B chốt 03/12/2026, code ở `common/augment.py` — **cần cập nhật vào tài liệu**):
+  - Chỉ áp cho train, SAU khi cắt 64.600 mẫu; rng riêng `default_rng([seed, epoch, idx, 1])` → A1 cắt đúng đoạn như A0.
+  - Mỗi loại p = 0,5, độc lập; thứ tự RawBoost → MUSAN → Opus. Vượt [-1, 1] thì thu nhỏ cả tín hiệu, không cắt đỉnh.
+  - RawBoost 3 = `SSI_additive_noise`, mặc định SSL_Anti-spoofing: SNR 10–40 dB, 5 dải, 20–8000 Hz, băng thông 100–1000 Hz, hệ số 10–100, gain 0.
+  - MUSAN: chỉ noise + music (bỏ speech vì lý do nhãn). Chia 80 % train / 20 % heldout theo hash, danh sách ở `protocols/musan_split.csv` (+ md5).
+    Tiếng người nói nền: để sau, chỉ thử riêng trên một tập CHẤM, không dùng để train.
+  - Opus: bitrate danh định đều 8–32 kbps, nén + giải nén trong bộ nhớ qua `soundfile` (libsndfile ≥ 1.1, OGG/Opus).
+  - Train A1 từ đầu, giống A0 (XLS-R: từ XLS-R gốc của Meta, không từ checkpoint của tác giả bài báo).
 - Ghi: phiên bản PyTorch, GPU, batch size, lr, thời gian train.
 
 ## Đánh giá

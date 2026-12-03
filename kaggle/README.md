@@ -4,6 +4,7 @@
 |---|---|---|
 | `prepare_npy.ipynb` | None (CPU) | một lần: protocol chung + giải mã FLAC → `.npy` → tạo Dataset |
 | `aasist_l.ipynb` | **GPU T4 ×2** | chấm pretrained, train 2 seed song song, resume, xuất file điểm |
+| `prepare_musan.ipynb` | None (CPU) | một lần, chỉ cho A1: MUSAN noise + music → kho `.npy` → tạo Dataset |
 
 Cả hai cần **Internet: bật**. Chạy bằng **Save Version → Save & Run All (Commit)**. Không chạy tay từng cell,
 vì phiên tương tác bị ngắt khi đóng tab.
@@ -85,6 +86,28 @@ Mang về các thứ sau rồi đưa cho `experiment-auditor`:
 - Cell 5 xuất file điểm dev/eval (chế độ cửa sổ, thêm chế độ cả file nếu `EXPORT_FULL`) từ `best.pt` của run đã xong.
 
 Crop train dùng `default_rng([seed, epoch, idx])`, nên kết quả không phụ thuộc `num_workers` hay việc resume.
+
+## 3b. Augment A1 (RawBoost 3 + MUSAN + Opus)
+
+Cấu hình đã chốt với B nằm trong `common/augment.py` (`AUG_CONFIGS["A1"]`) và `CONVENTIONS.md`. A1 là **run riêng, train từ đầu**:
+thư mục `runs/<model>_A1_seed<k>`, file điểm `..._A1_seed<k>.txt`. Run A0 giữ tên cũ nên resume A0 không bị ảnh hưởng.
+
+1. **Một lần: kho MUSAN** (`prepare_musan.ipynb`, CPU, Internet bật). Đặt `MUSAN_SRC` (dataset MUSAN có sẵn) hoặc `None` để tải
+   từ OpenSLR (~11 GB). Output `musan_npy/` (~5–6 GB) → **New Dataset**.
+   Lần đầu: tải `musan_split.csv` về, commit vào `protocols/` + ghi md5 vào `protocols/README.md` (PR), để B dùng đúng cách chia.
+2. **Notebook train** (`rawnet2.ipynb` / `aasist_l.ipynb`), Cell 0:
+   - `REPO_REF` = commit có `common/augment.py`;
+   - `AUG = "A1"`, `MUSAN_DATASET = "/kaggle/input/datasets/<user>/<musan-npy>"`;
+   - `PREV_RUN = None` cho phiên đầu (A1 không resume từ checkpoint A0; `common.train` báo lỗi nếu trộn).
+3. Notebook chép `musan_train.npy` sang `/tmp/musan_npy` và (khi `RUN_AUG_SPEED`) chạy `tools.aug_speed` trên 200 mẫu train:
+   in bitrate Opus đo được và **ms/mẫu trên 1 nhân CPU**. Mang số này về cùng `log.csv`.
+
+**Tốc độ (đo trên laptop, 100 đoạn dev 2019 LA thật, 1 nhân):** RawBoost 4,2 ms; MUSAN 0,5 ms; **Opus 42 ms**; cả chuỗi A1 trung bình
+~24 ms/mẫu. Bitrate Opus đo được (gồm vỏ OGG): 8 → 9,5; 16 → 16,9; 24 → 23,7; 32 → 31,0 kbps.
+- **AASIST-L** (~17 mẫu/s/GPU) cần ~0,4 nhân cho augment → gần như không chậm hơn A0.
+- **RawNet2** (~165 mẫu/s/GPU) cần ~4 nhân cho augment, mà 2 seed chia 4 nhân → dự kiến **nghẽn CPU**, train mỗi epoch chậm
+  khoảng 2 lần (cột `train_data_wait_sec` trong `log.csv` sẽ cho số thật). Vẫn vừa một phiên 12 giờ cho mỗi cặp seed.
+  Chạy 1 seed/phiên không giúp: tổng CPU vẫn là 4 nhân.
 
 ## 4. t-DCF
 
