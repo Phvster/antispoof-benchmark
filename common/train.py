@@ -13,6 +13,10 @@ Resume: mỗi epoch ghi last.pt (model, optimizer, scheduler, RNG, generator, l�
 nên lịch cosine và kết quả giống hệt chạy liền.
 (trạng thái "paused" trong run_status.json), chạy lại cùng lệnh để đi tiếp.
 
+Augment: `--aug A0` (mặc định, không augment) hoặc `--aug A1 --musan_dir <thư mục musan_train.npy>`
+(common/augment.py). A1 ghi cấu hình augment vào config (mục `augment`) -> config_used.yaml, env.json, checkpoint.
+Resume với augment khác last.pt là LỖI. Run A0 không có mục `augment` trong config (giữ nguyên như trước).
+
 Ví dụ:
   python -m common.train --config models/aasist_l/config.yaml --seed 0 --out_dir runs/aasist_l_seed0 \
       --train_protocol protocols/asvspoof2019_la_train.csv --train_audio_dir <...>/train \
@@ -35,6 +39,7 @@ import torch.nn as nn
 from torch.utils.data import DataLoader
 
 from common.audio import NB_SAMP
+from common.augment import AUG_NAMES, build_augment
 from common.data import AntiSpoofDataset, worker_init_fn
 from common.metrics import eer_from_labels
 from common.utils import (atomic_torch_save, build_model, count_params, env_info, load_yaml,
@@ -207,6 +212,9 @@ def parse_args(argv=None):
                     help="chạy thử: tạm dừng (paused) sau N epoch của phiên này; resume đi tiếp bình thường")
     ap.add_argument("--max_minutes", type=float, default=None,
                     help="ngân sách thời gian của phiên này; không bắt đầu epoch mới nếu không kịp")
+    ap.add_argument("--aug", choices=AUG_NAMES, default="A0",
+                    help="A0 = không augment; A1 = RawBoost 3 + MUSAN + Opus (common/augment.py)")
+    ap.add_argument("--musan_dir", default=None, help="A1: thư mục có musan_train.npy + musan_train_index.csv")
     for k in DATA_KEYS:
         ap.add_argument(f"--{k}", default=None, help="ghi đè data.%s trong config" % k)
     ap.add_argument("--num_workers", type=int, default=None)
@@ -245,12 +253,18 @@ def main(argv=None) -> dict:
     os.makedirs(args.out_dir, exist_ok=True)
     p = lambda name: os.path.join(args.out_dir, name)  # noqa: E731
 
+    augment = build_augment(args.aug, args.musan_dir)
+    if augment is not None:
+        cfg["augment"] = augment.describe()
+    elif "augment" in cfg:
+        raise ValueError("config model không được có mục `augment`; chọn augment bằng --aug")
+
     set_seed(args.seed)
     model = build_model(cfg["model"]).to(device)
     n_params = count_params(model)
 
     train_ds = AntiSpoofDataset(dcfg["train_protocol"], dcfg["train_audio_dir"], dcfg["ext"],
-                                mode="train", seed=args.seed)
+                                mode="train", seed=args.seed, augment=augment)
     dev_ds = AntiSpoofDataset(dcfg["dev_protocol"], dcfg["dev_audio_dir"], dcfg["ext"], mode="window")
     gen = torch.Generator()
     gen.manual_seed(args.seed)
@@ -273,6 +287,15 @@ def main(argv=None) -> dict:
         ck = torch.load(p("last.pt"), map_location="cpu", weights_only=False)
         if ck["seed"] != args.seed:
             raise ValueError(f"last.pt có seed {ck['seed']} != --seed {args.seed}")
+        ck_aug = ((ck.get("config") or {}).get("augment") or {}).get("name", "A0")
+        if ck_aug != args.aug:
+            raise ValueError(f"last.pt train với augment {ck_aug} != --aug {args.aug}; "
+                             "dùng out_dir khác cho mỗi augment")
+        if augment is not None:
+            old, new = ck["config"]["augment"], cfg["augment"]
+            for key in ("musan_index_md5", "order", "p", "rawboost", "musan", "opus"):
+                if old.get(key) != new.get(key):
+                    raise ValueError(f"augment.{key} khác last.pt: {old.get(key)} != {new.get(key)}")
         model.load_state_dict(ck["model"])
         opt.load_state_dict(ck["optimizer"])
         if sched is not None and ck["scheduler"] is not None:
@@ -290,8 +313,9 @@ def main(argv=None) -> dict:
                 "lr": ocfg["base_lr"], "optim": ocfg, "num_workers": nw, "n_params": n_params,
                 "NB_SAMP": NB_SAMP, "CLASS_WEIGHTS": CLASS_WEIGHTS, "MAX_EPOCHS": MAX_EPOCHS,
                 "PATIENCE": PATIENCE, "steps_per_epoch": steps_per_epoch,
-                "n_train": len(train_ds), "n_dev": len(dev_ds)}, p("env.json"))
-    print(f"model={cfg['model'].get('name')} params={n_params} device={device} "
+                "n_train": len(train_ds), "n_dev": len(dev_ds), "aug": args.aug,
+                "augment": cfg.get("augment")}, p("env.json"))
+    print(f"model={cfg['model'].get('name')} aug={args.aug} params={n_params} device={device} "
           f"train={len(train_ds)} dev={len(dev_ds)} bs={bs} steps/epoch={steps_per_epoch}")
 
     def status(state: str, epoch: int) -> dict:

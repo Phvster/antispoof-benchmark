@@ -81,6 +81,12 @@ def main(argv=None) -> str:
     if args.checkpoint:
         ck = torch.load(args.checkpoint, map_location="cpu", weights_only=False)
     cfg = load_yaml(args.config) if args.config else ck["config"]
+    if ck is not None:  # tên file điểm phải khớp augment đã dùng khi train checkpoint
+        ck_aug = ((ck.get("config") or {}).get("augment") or {}).get("name", "A0")
+        if ck_aug != args.aug:
+            raise ValueError(f"{args.checkpoint} train với augment {ck_aug}, nhưng --aug {args.aug}")
+    elif args.aug != "A0":
+        raise ValueError("checkpoint pretrained của tác giả chỉ chấm với --aug A0")
     model = build_model(cfg["model"])
     if ck is not None:
         model.load_state_dict(ck["model"])
