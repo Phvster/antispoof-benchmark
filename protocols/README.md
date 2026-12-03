@@ -23,6 +23,16 @@ md5 file BTC gốc: xem output Cell 2 của `prepare_npy.ipynb` (dòng `md5 src`
 (`train` 80 % / `heldout` 20 %, chia theo md5 của `rel_path`). Sinh bằng `kaggle/prepare_musan.ipynb`
 (`tools/prepare_musan.py`), rồi commit vào đây để A và B dùng đúng một cách chia. Phần `heldout` không bao giờ dùng để train.
 
-| File | Số dòng | md5 |
+Sinh trên Kaggle bằng `prepare_musan.ipynb` (commit `082183d`), nguồn MUSAN gốc đầy đủ (Kaggle Dataset "musan noise",
+có đủ `music/`, `noise/`, `speech/`; speech bị bỏ). File lưu nguyên dạng LF (`.gitattributes`: `-text`) để md5 không đổi.
+
+| File | Số dòng (không kể header) | md5 |
 |---|---|---|
-| musan_split.csv | _chưa có_ | _chưa có — điền sau khi chạy prepare_musan.ipynb_ |
+| musan_split.csv | 1.590 | `f7e626f1392c971faad7da7c87441d31` |
+
+| Loại | train | heldout | Tổng |
+|---|---|---|---|
+| noise | 745 file, 4,92 giờ | 185 file, 1,31 giờ | 930 file |
+| music | 517 file, 33,58 giờ | 143 file, 9,03 giờ | 660 file |
+
+Tỉ lệ heldout thực tế 20,6 % số file (chia theo hash nên không đúng tuyệt đối 20 %).
