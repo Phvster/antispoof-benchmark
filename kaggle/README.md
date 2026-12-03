@@ -97,3 +97,28 @@ min t-DCF (2019 LA) cần file điểm ASV của BTC **`ASVspoof2019.LA.asv.eval
 - Mang `runs/aasist_l_seed*/` (gồm `log.csv`, `env.json`, `config_used.yaml`, `run_status.json`) và `scores/` về.
   Gọi `experiment-auditor` trước khi điền bảng kết quả.
 - Không commit `*.pt`, `*.pth`, `*.npy` (đã có trong `.gitignore`).
+
+## 6. Gộp 3 seed thành một dòng bảng kết quả (`eval/summarize.py`)
+
+Khi đã có đủ file điểm dev + eval của seed 0, 1, 2 (seed 2 thường ở version khác: gom tất cả vào cùng
+một thư mục `scores/window/`), chạy (local hoặc thêm một cell trên Kaggle):
+
+```
+python -m eval.summarize --scores_dir scores --mode window \
+    --model rawnet2 --train la19 --test la19eval --dev_test la19dev --aug A0 \
+    --protocol <NPY_DATASET>/protocols/asvspoof2019_la_eval.csv \
+    --dev_protocol <NPY_DATASET>/protocols/asvspoof2019_la_dev.csv \
+    --asv_scores <NPY_DATASET>/asv_scores/ASVspoof2019.LA.asv.eval.gi.trl.scores.txt \
+    --out_json results/rawnet2_la19_la19eval_A0_window.json
+```
+
+- Mỗi seed được chấm bằng nguyên `eval.score.score()`; script chỉ gộp: mean ± std (**std mẫu, ddof = 1**),
+  EER theo attack, tỉ lệ báo nhầm giọng thật / lọt giọng giả tại ngưỡng dev, md5 protocol + từng file điểm.
+- **Seed tốt nhất chọn theo dev EER chế độ cửa sổ**, không theo eval. Khi chấm `--mode full` vẫn cần file
+  dev trong `scores/window/` để chọn seed.
+- 2019 LA bắt buộc `--asv_scores` (thiếu là lỗi, vì min t-DCF là metric bắt buộc). Tập khác (In-the-Wild, VSASV)
+  không có t-DCF.
+- In thêm bảng phụ **EER theo từng attack** (mean ± std), cũng là metric bắt buộc; đủ số liệu nằm trong `--out_json`.
+- Thiếu file của seed nào là lỗi. Muốn xem kết quả tạm khi chưa đủ seed: `--seeds 0 1` (dòng bảng ghi `n=2`).
+- Cuối output là header + **một dòng markdown** dán thẳng vào bảng kết quả. Người kia chạy lại đúng lệnh này để chấm chéo.
+- Chế độ cả file: đổi `--mode full` (cần file trong `scores/full/`).
