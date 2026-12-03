@@ -1,0 +1,22 @@
+# XLS-R 300M + AASIST — CHỈ ĐỂ CHẤM checkpoint của tác giả (best_SSL_model_LA.pth, Google Drive
+# trong README của TakHemlata/SSL_Anti-spoofing @ 4acaa61) bằng
+#   python -m common.score_export --config models/xlsr_aasist/config_author_ckpt.yaml --pretrained <ckpt> ...
+# Dựng kiến trúc XLS-R 300M (XLSR_300M_CONFIG trong model.py) KHÔNG tải trọng số Meta;
+# load_pretrained() ghi đè toàn bộ trọng số bằng checkpoint tác giả.
+model:
+  name: xlsr_aasist
+  class: models.xlsr_aasist.model:XLSRAASIST
+  args:
+    ssl_weights: null
+
+train:
+  batch_size: 14
+  num_workers: 2
+
+optim:
+  optimizer: adam
+  base_lr: 1.0e-6
+  betas: [0.9, 0.999]
+  weight_decay: 1.0e-4
+  amsgrad: false
+  scheduler: none
