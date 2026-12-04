@@ -5,6 +5,7 @@
 | `prepare_npy.ipynb` | None (CPU) | một lần: protocol chung + giải mã FLAC → `.npy` → tạo Dataset |
 | `aasist_l.ipynb` | **GPU T4 ×2** | chấm pretrained, train 2 seed song song, resume, xuất file điểm |
 | `prepare_musan.ipynb` | None (CPU) | một lần, chỉ cho A1: MUSAN noise + music → kho `.npy` → tạo Dataset |
+| `build_opus_bank.ipynb` | None (CPU) | cho A1b: kho Opus làm sẵn từ tập train; 2 tập chấm Opus từ 2019 LA eval |
 
 Cả hai cần **Internet: bật**. Chạy bằng **Save Version → Save & Run All (Commit)**. Không chạy tay từng cell,
 vì phiên tương tác bị ngắt khi đóng tab.
@@ -108,6 +109,22 @@ thư mục `runs/<model>_A1_seed<k>`, file điểm `..._A1_seed<k>.txt`. Run A0 
 - **RawNet2** (~165 mẫu/s/GPU) cần ~4 nhân cho augment, mà 2 seed chia 4 nhân → dự kiến **nghẽn CPU**, train mỗi epoch chậm
   khoảng 2 lần (cột `train_data_wait_sec` trong `log.csv` sẽ cho số thật). Vẫn vừa một phiên 12 giờ cho mỗi cặp seed.
   Chạy 1 seed/phiên không giúp: tổng CPU vẫn là 4 nhân.
+
+## 3c. Augment A1b (A1 với Opus từ kho làm sẵn) + tập chấm Opus
+
+Lý do: trên CPU Kaggle Opus ~170 ms/mẫu → RawNet2 A1 47 phút/epoch, GPU chờ dữ liệu 92 %. A1b giữ thứ tự nhiễu → Opus và mọi
+tham số A1; nhánh có Opus (p = 0,5) lấy 1 trong K = 8 biến thể làm sẵn (giải nén ~3 ms). Khác A1 ở 4 điểm: xem `CONVENTIONS.md`.
+
+1. **Kho** (`build_opus_bank.ipynb`, CPU, không tốn quota GPU): `MUSAN_DATASET`, `VARIANTS = "0-7"`, `RUN_BANK = True`.
+   ~200k lần chạy chuỗi trên 4 vCPU, ước tính vài giờ (in ms/file từng phần). Chưa xong trong một phiên: version sau gắn output
+   version trước, đặt `PREV_BANK`. Xong → output `opus_bank/` → **New Dataset**. Cell 4 in ms/mẫu A0 / A1 / A1b trên CPU Kaggle.
+2. **Notebook train**: `AUG = "A1b"`, `MUSAN_DATASET` như A1, `OPUS_BANK_DATASET = "/kaggle/input/datasets/<user>/<opus-bank>"`.
+   Run riêng `runs/<model>_A1b_seed<k>`, file điểm `..._A1b_seed<k>.txt`. Không resume từ run A1 (`common.train` báo lỗi).
+3. **Thêm biến thể** (vd K = 16): `VARIANTS = "8-15"` → dataset mới; sửa `AUG_CONFIGS["A1b"]["bank"]["K"]` (đổi quy ước →
+   báo B); notebook train: `OPUS_BANK_DATASET = "<kho 0-7>,<kho 8-15>"`.
+4. **Tập chấm Opus** (`RUN_EVAL_SETS = True`, nên `RUN_BANK = False`, version riêng): `la19evalopus16` (chỉ Opus) và
+   `la19evalnoiseopus16` (MUSAN heldout SNR 5–20 dB → Opus), FLAC 16-bit, cùng protocol eval → chấm bằng `common.score_export`
+   với `--audio_dir <tập>/flac --ext .flac --test_name la19evalopus16`. Ghi md5 `manifest.csv` vào `protocols/README.md`.
 
 ## 4. t-DCF
 
