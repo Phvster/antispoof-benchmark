@@ -36,3 +36,13 @@ có đủ `music/`, `noise/`, `speech/`; speech bị bỏ). File lưu nguyên d�
 | music | 517 file, 33,58 giờ | 143 file, 9,03 giờ | 660 file |
 
 Tỉ lệ heldout thực tế 20,6 % số file (chia theo hash nên không đúng tuyệt đối 20 %).
+
+## Tập chấm Opus (từ 2019 LA eval)
+
+Sinh bằng `kaggle/build_opus_bank.ipynb` (`tools/make_opus_eval.py`). md5 là của `manifest.csv` (mỗi dòng có md5 mẫu int16
+của từng file), nên không phụ thuộc cách nén FLAC.
+
+| Tên test | Điều kiện | Số file | md5 manifest.csv |
+|---|---|---|---|
+| la19eval_opus16 | Opus 16 kbps | 71.237 | _chưa có_ |
+| la19eval_noiseopus16 | MUSAN heldout SNR 5–20 dB → Opus 16 kbps | 71.237 | _chưa có_ |
