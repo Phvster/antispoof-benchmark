@@ -122,9 +122,9 @@ tham số A1; nhánh có Opus (p = 0,5) lấy 1 trong K = 8 biến thể làm s�
    Run riêng `runs/<model>_A1b_seed<k>`, file điểm `..._A1b_seed<k>.txt`. Không resume từ run A1 (`common.train` báo lỗi).
 3. **Thêm biến thể** (vd K = 16): `VARIANTS = "8-15"` → dataset mới; sửa `AUG_CONFIGS["A1b"]["bank"]["K"]` (đổi quy ước →
    báo B); notebook train: `OPUS_BANK_DATASET = "<kho 0-7>,<kho 8-15>"`.
-4. **Tập chấm Opus** (`RUN_EVAL_SETS = True`, nên `RUN_BANK = False`, version riêng): `la19eval_opus16` (chỉ Opus) và
-   `la19eval_noiseopus16` (MUSAN heldout SNR 5–20 dB → Opus), FLAC 16-bit, cùng protocol eval → chấm bằng `common.score_export`
-   với `--audio_dir <tập>/flac --ext .flac --test_name la19eval_opus16`. Ghi md5 `manifest.csv` vào `protocols/README.md`.
+4. **Tập chấm Opus** (`RUN_EVAL_SETS = True`, nên `RUN_BANK = False`, version riêng): `la19evalopus16` (chỉ Opus) và
+   `la19evalnoiseopus16` (MUSAN heldout SNR 5–20 dB → Opus), FLAC 16-bit, cùng protocol eval → chấm bằng `common.score_export`
+   với `--audio_dir <tập>/flac --ext .flac --test_name la19evalopus16`. Ghi md5 `manifest.csv` vào `protocols/README.md`.
 
 ## 4. t-DCF
 

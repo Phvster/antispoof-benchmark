@@ -1,9 +1,9 @@
 """Tạo tập CHẤM đã nén Opus từ một tập eval (vd ASVspoof 2019 LA eval) — đo đúng cái A1/A1b nhắm tới.
 
 Hai điều kiện (--condition), mỗi điều kiện là một tên test riêng trong tên file điểm:
-  opus        chỉ nén Opus ở bitrate CỐ ĐỊNH --kbps                     -> test "<base>_opus<kbps>"
+  opus        chỉ nén Opus ở bitrate CỐ ĐỊNH --kbps                     -> test "<base>opus<kbps>"
   noise_opus  MUSAN phần HELDOUT (không bao giờ dùng để train), SNR đều --snr_db, rồi Opus --kbps
-              -> test "<base>_noiseopus<kbps>"   (đúng đường đi thật: nhiễu vào micro rồi mới nén khi gọi)
+              -> test "<base>noiseopus<kbps>"   (đúng đường đi thật: nhiễu vào micro rồi mới nén khi gọi)
 Không RawBoost (nhiễu tổng hợp, không phải điều kiện cuộc gọi thật).
 
 Tất định: rng mỗi file = default_rng([3, cond_id, md5(file_id)]) (cond_id: opus = 0, noise_opus = 1) -> không phụ thuộc
@@ -18,7 +18,7 @@ md5 của manifest.csv là md5 của cả tập: ghi vào protocols/README.md.
 
 Ví dụ (Kaggle CPU):
   python -m tools.make_opus_eval --protocol <PROTO>/asvspoof2019_la_eval.csv --audio_dir /tmp/la_npy/eval --ext .npy \
-      --condition noise_opus --kbps 16 --musan_dir /tmp/musan_npy --out_dir /kaggle/working/la19eval_noiseopus16
+      --condition noise_opus --kbps 16 --musan_dir /tmp/musan_npy --out_dir /kaggle/working/la19evalnoiseopus16
 """
 from __future__ import annotations
 
@@ -48,7 +48,7 @@ _POOL: MusanPool | None = None
 
 def test_name(base: str, condition: str, kbps: float) -> str:
     k = f"{kbps:g}".replace(".", "p")
-    return f"{base}_{'opus' if condition == 'opus' else 'noiseopus'}{k}"
+    return f"{base}{'opus' if condition == 'opus' else 'noiseopus'}{k}"  # không có "_": tên file điểm tách 4 trường từ phải
 
 
 def to_int16(y: np.ndarray) -> np.ndarray:

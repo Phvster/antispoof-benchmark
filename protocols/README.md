@@ -44,5 +44,5 @@ của từng file), nên không phụ thuộc cách nén FLAC.
 
 | Tên test | Điều kiện | Số file | md5 manifest.csv |
 |---|---|---|---|
-| la19eval_opus16 | Opus 16 kbps | 71.237 | _chưa có_ |
-| la19eval_noiseopus16 | MUSAN heldout SNR 5–20 dB → Opus 16 kbps | 71.237 | _chưa có_ |
+| la19evalopus16 | Opus 16 kbps | 71.237 | _chưa có_ |
+| la19evalnoiseopus16 | MUSAN heldout SNR 5–20 dB → Opus 16 kbps | 71.237 | _chưa có_ |

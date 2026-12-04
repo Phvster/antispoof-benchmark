@@ -16,15 +16,19 @@ def eval_args(fake_la, protos, out, condition, extra=()):  # noqa: F811
 
 
 def test_test_names():
-    assert eval_test_name("la19eval", "opus", 16) == "la19eval_opus16"
-    assert eval_test_name("la19eval", "noise_opus", 12.5) == "la19eval_noiseopus12p5"
+    assert eval_test_name("la19eval", "opus", 16) == "la19evalopus16"
+    assert eval_test_name("la19eval", "noise_opus", 12.5) == "la19evalnoiseopus12p5"
+    # Tên tập không có "_" -> eval/score.py tách đúng 4 trường từ bên phải
+    from eval.score import parse_score_name
+    assert parse_score_name("aasist_l_la19_la19evalnoiseopus16_A1b_seed0.txt") == {
+        "model": "aasist_l", "train": "la19", "test": "la19evalnoiseopus16", "aug": "A1b", "seed": "0"}
 
 
 def test_opus_only_set(fake_la, protos, tmp_path):  # noqa: F811
     out = tmp_path / "o16"
     res = make_eval(eval_args(fake_la, protos, out, "opus"))
     n = fake_la["n"]["eval"]
-    assert res["test_name"] == "la19eval_opus16" and res["n_files"] == n and res["frac_noise"] == 0
+    assert res["test_name"] == "la19evalopus16" and res["n_files"] == n and res["frac_noise"] == 0
     man = pd.read_csv(out / "manifest.csv")
     for r in man.itertuples():
         x = load_audio(f"{fake_la['audio_dir']['eval']}/{r.file_id}.flac")
@@ -43,7 +47,7 @@ def test_opus_only_set(fake_la, protos, tmp_path):  # noqa: F811
 def test_noise_opus_set_heldout_and_deterministic(fake_la, protos, musan, tmp_path):  # noqa: F811
     held = set(pd.read_csv(musan["out"] / "musan_heldout_index.csv")["rel_path"])
     a = make_eval(eval_args(fake_la, protos, tmp_path / "a", "noise_opus", ["--musan_dir", str(musan["out"])]))
-    assert a["test_name"] == "la19eval_noiseopus16" and a["frac_noise"] > 0.5
+    assert a["test_name"] == "la19evalnoiseopus16" and a["frac_noise"] > 0.5
     man = pd.read_csv(tmp_path / "a" / "manifest.csv", keep_default_na=True)
     used = man["musan_rel_path"].dropna()
     assert len(used) and set(used) <= held, "chỉ được dùng MUSAN heldout"
