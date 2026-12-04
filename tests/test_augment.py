@@ -1,5 +1,6 @@
 """Test augment A0/A1 (common/augment.py), kho MUSAN (tools/prepare_musan.py) và nối vào Dataset/train."""
 import json
+import os
 import pickle
 
 import numpy as np
@@ -303,3 +304,194 @@ def test_train_smoke_a1_and_resume_guard(fake_la, protos, musan, tmp_path, monke
     assert "augment" not in yaml.safe_load((out0 / "config_used.yaml").read_text(encoding="utf-8"))
     with pytest.raises(ValueError, match="augment"):
         train_mod.main([*base0, "--aug", "A1", "--musan_dir", str(musan["out"])])
+
+
+# ============================================================================= A1b (kho Opus làm sẵn)
+from common.audio import load_audio, prepare  # noqa: E402
+from common.augment import OpusBank, bank_part_paths, bank_rng, opus_decode  # noqa: E402
+from tools.build_opus_bank import main as build_bank  # noqa: E402
+
+N_TRAIN_CHUNK = 5  # 16 file train giả -> 4 phần mỗi biến thể
+
+
+def bank_args(fake_la, protos, musan, out, variants="0-7", extra=()):
+    return ["--protocol", str(protos / "asvspoof2019_la_train.csv"), "--audio_dir", fake_la["audio_dir"]["train"],
+            "--ext", ".flac", "--musan_dir", str(musan["out"]), "--out_dir", str(out), "--variants", variants,
+            "--chunk", str(N_TRAIN_CHUNK), "--workers", "1", *extra]
+
+
+@pytest.fixture(scope="module")
+def bank(fake_la, protos, musan, tmp_path_factory):
+    out = tmp_path_factory.mktemp("opus_bank")
+    summ = build_bank(bank_args(fake_la, protos, musan, out))
+    assert summ["remaining_parts"] == 0
+    return out
+
+
+def test_bank_layout_and_resume(fake_la, protos, musan, bank):
+    n = fake_la["n"]["train"]
+    csvs = sorted(bank.glob("v*/part*.csv"))
+    assert len(csvs) == 8 * 4 and (bank / "bank_config.json").exists()
+    cfg = json.loads((bank / "bank_config.json").read_text(encoding="utf-8"))
+    assert cfg["chain"]["order"] == ["rawboost", "musan", "opus"] and cfg["seed_tag"] == 2
+    assert cfg["chain"]["p"] == AUG_CONFIGS["A1"]["p"] and cfg["chain"]["opus"] == AUG_CONFIGS["A1"]["opus"]
+    df = pd.concat([pd.read_csv(p) for p in csvs])
+    assert len(df) == 8 * n and sorted(df["variant_id"].unique()) == list(range(8))
+    # Chạy lại: không làm lại phần nào; xóa một phần rồi chạy lại -> cùng index, cùng âm thanh sau giải nén
+    # (byte OGG khác ở số serial luồng, libsndfile chọn ngẫu nhiên; âm thanh Opus thì giống hệt)
+    b, c = bank_part_paths(str(bank), 3, 2)
+    old = OpusBank(str(bank), K=8)
+    fids = pd.read_csv(c)["file_id"].tolist()
+    old_audio = [old.get(f, 3) for f in fids]
+    old_csv = open(c, encoding="utf-8").read()
+    old.close()  # Windows: không ghi đè được file đang mở
+    os.remove(c)
+    summ = build_bank(bank_args(fake_la, protos, musan, bank))
+    assert summ["remaining_parts"] == 0 and summ["n_entries"] == 8 * n
+    assert open(c, encoding="utf-8").read() == old_csv
+    new = OpusBank(str(bank), K=8)
+    assert new.index_md5 == old.index_md5
+    for f, y in zip(fids, old_audio):
+        assert np.array_equal(new.get(f, 3), y)
+
+
+def test_bank_entries_match_chain_and_stats(fake_la, protos, musan, bank):
+    aug = Augment("A1b", str(musan["out"]), opus_bank_dir=str(bank))
+    ob = aug.bank
+    p = protos / "asvspoof2019_la_train.csv"
+    fids = pd.read_csv(p)["file_id"].tolist()
+    ob.check_files(fids)
+    lo, hi = AUG_CONFIGS["A1b"]["opus"]["kbps"]
+    rb = ms = 0
+    for fid in fids:
+        x = load_audio(os.path.join(fake_la["audio_dir"]["train"], fid + ".flac"))
+        for k in range(8):
+            y = ob.get(fid, k)
+            assert y.shape == x.shape and y.dtype == np.float32
+            assert np.all(np.isfinite(y)) and np.max(np.abs(y)) <= 1.0 + 1e-6
+            m = ob.meta(fid, k)
+            assert lo <= m["opus"] <= hi
+            rb += m["rawboost"]
+            ms += m["musan"] is not None
+        # Kho = đúng bank_entry với rng default_rng([2, k, md5(file_id)]) (không phụ thuộc thứ tự / seed train)
+        data, meta = aug.bank_entry(x, bank_rng(2, 5, fid))
+        assert np.array_equal(peak_guard(opus_decode(data, x.shape[0])), ob.get(fid, 5))
+        assert meta["kbps"] == pytest.approx(ob.meta(fid, 5)["opus"])
+    N = len(fids) * 8
+    assert 0.3 < rb / N < 0.7 and 0.3 < ms / N < 0.7, (rb, ms, N)  # cờ RawBoost/MUSAN p = 0,5 trong kho
+    assert opus_decode(ob.read_bytes(0), int(ob.n_samples[0])).shape == (int(ob.n_samples[0]),)
+
+
+def test_a1b_dataset_crop_and_branches(fake_la, protos, musan, bank):
+    p = str(protos / "asvspoof2019_la_train.csv")
+    aug = build_augment("A1b", str(musan["out"]), str(bank))
+    ds = AntiSpoofDataset(p, fake_la["audio_dir"]["train"], mode="train", seed=2, augment=aug)
+    a0 = AntiSpoofDataset(p, fake_la["audio_dir"]["train"], mode="train", seed=2)
+    n_bank = n_clean = n_total = 0
+    variants = set()
+    for epoch in range(6):
+        ds.set_epoch(epoch)
+        a0.set_epoch(epoch)
+        for i in range(len(ds)):
+            x, _, fid = ds[i]
+            x = x.numpy()
+            assert x.shape == (NB_SAMP,) and x.dtype == np.float32
+            last = dict(aug.last)
+            n_total += 1
+            if "bank_variant" in last:  # nhánh Opus: biến thể cả file, cắt ĐÚNG vị trí của A0
+                k = last["bank_variant"]
+                variants.add(k)
+                exp = prepare(aug.bank.get(fid, k), "train", sample_rng(2, epoch, i))
+                assert np.array_equal(x, exp)
+                n_bank += 1
+            elif not last:  # không bước nào áp -> giống hệt A0
+                assert np.array_equal(x, a0[i][0].numpy())
+                n_clean += 1
+            else:
+                assert "opus" not in last
+            y2 = ds[i][0].numpy()
+            assert np.array_equal(x, y2), "cùng (seed, epoch, idx) phải cho cùng kết quả"
+    assert 0.35 < n_bank / n_total < 0.65, (n_bank, n_total)
+    assert n_clean > 0 and len(variants) >= 6
+
+
+def test_a1b_errors_and_more_variants(fake_la, protos, musan, bank, tmp_path):
+    with pytest.raises(ValueError, match="opus_bank_dir"):
+        build_augment("A1b", str(musan["out"]), None)
+    builder = Augment("A1b", str(musan["out"]))  # không có kho: chỉ để tạo kho
+    with pytest.raises(TypeError):
+        builder(speechlike(), aug_rng(0, 0, 0))
+    fids = pd.read_csv(protos / "asvspoof2019_la_train.csv")["file_id"].tolist()
+    # K lớn hơn số biến thể đã làm -> báo thiếu ngay khi tạo Dataset
+    with pytest.raises(ValueError, match="thiếu"):
+        OpusBank(str(bank), K=10).check_files(fids)
+    # Thêm biến thể 8–9 vào thư mục MỚI, ghép với kho cũ: không phải làm lại 0–7
+    extra = tmp_path / "bank_extra"
+    build_bank(bank_args(fake_la, protos, musan, extra, variants="8-9"))
+    ob = OpusBank(f"{bank},{extra}", K=10)
+    ob.check_files(fids)
+    assert ob.K == 10 and len(ob) == len(fids)
+    assert ob.index_md5 != OpusBank(str(bank), K=8).index_md5
+    with pytest.raises(ValueError, match="trùng"):
+        OpusBank([str(bank), str(bank)], K=8)
+    # Tham số chuỗi / MUSAN khác kho -> lỗi
+    bad = tmp_path / "bad"
+    bad.mkdir()
+    cfg = json.loads((bank / "bank_config.json").read_text(encoding="utf-8"))
+    cfg["chain"]["opus"]["kbps"] = [6.0, 32.0]
+    (bad / "bank_config.json").write_text(json.dumps(cfg), encoding="utf-8")
+    with pytest.raises(ValueError, match="chain"):
+        OpusBank(str(bad), K=8)
+    with pytest.raises(ValueError, match="MUSAN"):
+        OpusBank(str(bank), K=8, musan_index_md5="0" * 32)
+    # Kho chỉ làm từ tập train
+    with pytest.raises(ValueError, match="train"):
+        args = bank_args(fake_la, protos, musan, tmp_path / "dev")
+        args[1] = str(protos / "asvspoof2019_la_dev.csv")
+        build_bank(args)
+
+
+def test_a1b_pickle_for_workers(musan, bank):
+    aug = build_augment("A1b", str(musan["out"]), str(bank))
+    aug.bank.read_bytes(0)  # mở file handle
+    blob = pickle.dumps(aug)
+    aug2 = pickle.loads(blob)
+    assert aug2.bank._fh == {} and aug2.musan._data is None
+    assert len(blob) < 200_000
+    assert aug.describe()["bank"]["K"] == 8 and len(aug.describe()["bank"]["index_md5"]) == 32
+
+
+def test_train_smoke_a1b_and_resume_guard(fake_la, protos, musan, bank, tmp_path, monkeypatch):
+    monkeypatch.setattr(train_mod, "MAX_EPOCHS", 2)
+    cfg = tmp_path / "tiny.yaml"
+    cfg.write_text(yaml.safe_dump(TINY_CFG))
+    data = ["--train_protocol", str(protos / "asvspoof2019_la_train.csv"),
+            "--train_audio_dir", fake_la["audio_dir"]["train"],
+            "--dev_protocol", str(protos / "asvspoof2019_la_dev.csv"),
+            "--dev_audio_dir", fake_la["audio_dir"]["dev"], "--ext", ".flac"]
+    out = tmp_path / "run_a1b"
+    base = ["--config", str(cfg), "--seed", "0", "--out_dir", str(out), "--limit_batches", "3",
+            "--num_workers", "0", *data, "--musan_dir", str(musan["out"])]
+    st = train_mod.main([*base, "--aug", "A1b", "--opus_bank_dir", str(bank), "--max_minutes", "1e-6"])
+    assert st["state"] == "paused"
+    used = yaml.safe_load((out / "config_used.yaml").read_text(encoding="utf-8"))
+    assert used["augment"]["name"] == "A1b" and used["augment"]["bank"]["K"] == 8
+    with pytest.raises(ValueError, match="augment"):  # resume nhầm sang A1
+        train_mod.main([*base, "--aug", "A1"])
+    st = train_mod.main([*base, "--aug", "A1b", "--opus_bank_dir", str(bank)])
+    assert st["state"] == "finished"
+    exp = ["--checkpoint", str(out / "best.pt"), "--protocol", str(protos / "asvspoof2019_la_dev.csv"),
+           "--audio_dir", fake_la["audio_dir"]["dev"], "--ext", ".flac", "--mode", "window",
+           "--train_name", "la19", "--test_name", "la19dev", "--seed", "0", "--out_dir", str(tmp_path / "sc"),
+           "--batch_size", "4"]
+    with pytest.raises(ValueError, match="augment A1b"):
+        export_main([*exp, "--aug", "A1"])
+    assert export_main([*exp, "--aug", "A1b"]).endswith("tiny_la19_la19dev_A1b_seed0.txt")
+
+
+def test_aug_speed_reports_a1b(fake_la, protos, musan, bank):
+    from tools.aug_speed import main as aug_speed
+    res = aug_speed(["--protocol", str(protos / "asvspoof2019_la_train.csv"), "--audio_dir",
+                     fake_la["audio_dir"]["train"], "--ext", ".flac", "--musan_dir", str(musan["out"]),
+                     "--opus_bank_dir", str(bank), "--n", "8"])
+    assert set(res["getitem_ms"]) == {"A0", "A1", "A1b"} and all(v > 0 for v in res["getitem_ms"].values())

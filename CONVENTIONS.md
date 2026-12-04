@@ -33,7 +33,8 @@ Nếu file này khác tài liệu đó → tài liệu thắng; cập nhật l�
 - 3 seed: **0, 1, 2**; báo mean ± std và seed tốt nhất.
 - Chọn checkpoint theo **dev EER** (tính ở chế độ cửa sổ). Tối đa 100 epoch, dừng sớm sau 10 epoch dev EER không giảm.
 - Weighted CE như code AASIST: 0,1 cho giả (nhãn 0), 0,9 cho thật (nhãn 1, lớp ít) → tensor `[0.1, 0.9]`.
-- Augmentation: A0 = không; A1 = RawBoost (cấu hình 3) + Opus 8–32 kbps + MUSAN SNR 5–20 dB. Báo riêng.
+- Augmentation: A0 = không; A1 = RawBoost (cấu hình 3) + Opus 8–32 kbps + MUSAN SNR 5–20 dB; A1b = A1 với Opus từ kho
+  làm sẵn (xem dưới). Báo riêng.
   Chi tiết A1 (A và B chốt 03/12/2026, code ở `common/augment.py` — **cần cập nhật vào tài liệu**):
   - Chỉ áp cho train, SAU khi cắt 64.600 mẫu; rng riêng `default_rng([seed, epoch, idx, 1])` → A1 cắt đúng đoạn như A0.
   - Mỗi loại p = 0,5, độc lập; thứ tự RawBoost → MUSAN → Opus. Vượt [-1, 1] thì thu nhỏ cả tín hiệu, không cắt đỉnh.
@@ -42,6 +43,22 @@ Nếu file này khác tài liệu đó → tài liệu thắng; cập nhật l�
     Tiếng người nói nền: để sau, chỉ thử riêng trên một tập CHẤM, không dùng để train.
   - Opus: bitrate danh định đều 8–32 kbps, nén + giải nén trong bộ nhớ qua `soundfile` (libsndfile ≥ 1.1, OGG/Opus).
   - Train A1 từ đầu, giống A0 (XLS-R: từ XLS-R gốc của Meta, không từ checkpoint của tác giả bài báo).
+- A1b (A và B chốt 04/12/2026, code ở `common/augment.py` — **cần cập nhật vào tài liệu**): A1 với nhánh Opus lấy từ
+  kho làm sẵn, vì nén Opus trên CPU Kaggle ~170 ms/mẫu khiến GPU chờ dữ liệu ~92 % thời gian. A1 giữ nguyên để so.
+  - Giữ đúng thứ tự **nhiễu → Opus** như A1 và mọi tham số A1 (p = 0,5; RawBoost 3; MUSAN noise + music SNR 5–20 dB,
+    phần train; Opus đều 8–32 kbps, liên tục, không rời rạc).
+  - Kho (`tools/build_opus_bank.py`, CPU offline, **chỉ từ tập train**): mỗi file train có K biến thể (K = 8, đặt ở
+    `AUG_CONFIGS["A1b"]["bank"]["K"]`). Biến thể k = chuỗi A1 trên cả file, cờ RawBoost / MUSAN rút p = 0,5, rồi luôn
+    nén Opus; rng `default_rng([2, k, md5(file_id)])`. Index có `variant_id` → thêm biến thể sau không phải làm lại.
+  - Khi train: rút cờ [RawBoost, MUSAN, Opus] bằng `default_rng([seed, epoch, idx, 1])` như A1. Cờ Opus bật → chọn
+    đều 1 trong K biến thể, cắt bằng rng cắt của A0 (Opus giữ nguyên độ dài, không trễ mẫu → cùng vị trí cắt).
+    Cờ Opus tắt → cắt như A0 rồi RawBoost / MUSAN trực tiếp, giống hệt A1.
+  - **Khác A1:** (a) nửa có Opus: cờ RawBoost / MUSAN và tham số do kho quyết định, không rút lại mỗi epoch;
+    (b) chỉ K biến thể Opus mỗi file; (c) nửa có Opus: SNR RawBoost / MUSAN và thu nhỏ biên độ (peak_guard) tính trên cả
+    file trước khi cắt (A1 cắt trước rồi mới augment); (d) 3 seed dùng chung một kho.
+  - Ghi vào config chạy: K, md5 index kho (`augment.bank.index_md5`), md5 protocol train và md5 index MUSAN của kho.
+  - So A1b với A1 trên tập chấm có nhiễu + Opus (không chỉ dev sạch). Lần chạy thử RawNet2 A1 (9 epoch, paused)
+    giữ nguyên làm mốc, không resume bằng A1b.
 - Ghi: phiên bản PyTorch, GPU, batch size, lr, thời gian train.
 
 ## Đánh giá

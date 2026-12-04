@@ -20,6 +20,7 @@ import numpy as np
 import torch
 from torch.utils.data import DataLoader
 
+from common.augment import AUG_NAMES
 from common.data import AntiSpoofDataset, read_protocol
 from common.train import predict
 from common.utils import build_model, count_params, load_yaml
@@ -65,7 +66,7 @@ def main(argv=None) -> str:
     ap.add_argument("--model_name", default=None, help="mặc định = model.name trong config")
     ap.add_argument("--train_name", required=True)
     ap.add_argument("--test_name", required=True)
-    ap.add_argument("--aug", required=True, choices=["A0", "A1"])
+    ap.add_argument("--aug", required=True, choices=AUG_NAMES)
     ap.add_argument("--seed", required=True, choices=["0", "1", "2", "pretrained"],
                     help="0/1/2, hoặc 'pretrained' cho checkpoint gốc (tên ..._seedpretrained.txt)")
     ap.add_argument("--out_dir", default="scores")
