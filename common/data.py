@@ -11,8 +11,9 @@ Tính ngẫu nhiên của cắt train (pad_random): mỗi MẪU dùng default_rn
 Gọi dataset.set_epoch(epoch) TRƯỚC khi tạo iterator mỗi epoch (không dùng persistent_workers,
 để worker được tạo lại và nhận epoch mới).
 
-Augment (common/augment.py, A1): chỉ cho mode="train", áp SAU khi cắt, dùng rng riêng
-default_rng([seed, epoch, idx, 1]) -> A1 cắt đúng cùng đoạn như A0. Dev/eval truyền augment là lỗi.
+Augment (common/augment.py, A1/A1b): chỉ cho mode="train", dùng rng riêng default_rng([seed, epoch, idx, 1]).
+A1 áp SAU khi cắt; A1b nhánh Opus lấy biến thể cả file từ kho rồi mới cắt. Cả hai cắt bằng đúng rng cắt của A0
+(cùng độ dài file -> cùng vị trí cắt). Dev/eval truyền augment là lỗi.
 """
 from __future__ import annotations
 
@@ -65,7 +66,8 @@ class AntiSpoofDataset(Dataset):
 
     mode="train": cắt ngẫu nhiên; "window": đoạn đầu; "full": cả file (dùng batch_size=1).
     ext: ".flac" (đọc FLAC) hoặc ".npy" (int16 đã giải mã sẵn).
-    augment: None (A0) hoặc callable augment(x, rng) -> x (common.augment.build_augment); chỉ mode="train".
+    augment: None (A0), hoặc common.augment.Augment (có apply(x_full, file_id, crop, rng)),
+        hoặc callable augment(x, rng) -> x áp sau khi cắt; chỉ mode="train".
     """
 
     def __init__(self, protocol: str | pd.DataFrame, audio_dir: str, ext: str = ".flac",
@@ -81,6 +83,9 @@ class AntiSpoofDataset(Dataset):
         self.epoch = 0
         self.file_ids = self.df["file_id"].tolist()
         self.labels = self.df["label"].astype(int).tolist()
+        check = getattr(augment, "check_files", None)
+        if check is not None:
+            check(self.file_ids)  # A1b: kho Opus phải đủ biến thể cho mọi file train
 
     def set_epoch(self, epoch: int) -> None:
         self.epoch = epoch
@@ -92,9 +97,12 @@ class AntiSpoofDataset(Dataset):
         fid = self.file_ids[i]
         x = load_audio(os.path.join(self.audio_dir, fid + self.ext))
         rng = sample_rng(self.seed, self.epoch, i) if self.mode == "train" else None
-        x = prepare(x, self.mode, rng)
-        if self.augment is not None:
-            x = self.augment(x, aug_rng(self.seed, self.epoch, i))
+        if self.augment is None:
+            x = prepare(x, self.mode, rng)
+        elif hasattr(self.augment, "apply"):
+            x = self.augment.apply(x, fid, lambda z: prepare(z, self.mode, rng), aug_rng(self.seed, self.epoch, i))
+        else:
+            x = self.augment(prepare(x, self.mode, rng), aug_rng(self.seed, self.epoch, i))
         return torch.from_numpy(np.ascontiguousarray(x)), self.labels[i], fid
 
 

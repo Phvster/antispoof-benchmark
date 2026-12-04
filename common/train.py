@@ -13,8 +13,8 @@ Resume: mỗi epoch ghi last.pt (model, optimizer, scheduler, RNG, generator, l�
 nên lịch cosine và kết quả giống hệt chạy liền.
 (trạng thái "paused" trong run_status.json), chạy lại cùng lệnh để đi tiếp.
 
-Augment: `--aug A0` (mặc định, không augment) hoặc `--aug A1 --musan_dir <thư mục musan_train.npy>`
-(common/augment.py). A1 ghi cấu hình augment vào config (mục `augment`) -> config_used.yaml, env.json, checkpoint.
+Augment: `--aug A0` (mặc định, không augment), `--aug A1 --musan_dir <thư mục musan_train.npy>`, hoặc
+`--aug A1b --musan_dir ... --opus_bank_dir <kho Opus>` (common/augment.py). A1/A1b ghi cấu hình augment vào config (mục `augment`) -> config_used.yaml, env.json, checkpoint.
 Resume với augment khác last.pt là LỖI. Run A0 không có mục `augment` trong config (giữ nguyên như trước).
 
 Ví dụ:
@@ -40,7 +40,7 @@ from torch.utils.data import DataLoader
 
 from common.audio import NB_SAMP
 from common.augment import AUG_NAMES, build_augment
-from common.data import AntiSpoofDataset, worker_init_fn
+from common.data import AntiSpoofDataset, md5sum, worker_init_fn
 from common.metrics import eer_from_labels
 from common.utils import (atomic_torch_save, build_model, count_params, env_info, load_yaml,
                           save_yaml, set_seed, write_json)
@@ -213,8 +213,11 @@ def parse_args(argv=None):
     ap.add_argument("--max_minutes", type=float, default=None,
                     help="ngân sách thời gian của phiên này; không bắt đầu epoch mới nếu không kịp")
     ap.add_argument("--aug", choices=AUG_NAMES, default="A0",
-                    help="A0 = không augment; A1 = RawBoost 3 + MUSAN + Opus (common/augment.py)")
-    ap.add_argument("--musan_dir", default=None, help="A1: thư mục có musan_train.npy + musan_train_index.csv")
+                    help="A0 = không augment; A1 = RawBoost 3 + MUSAN + Opus; A1b = A1 với Opus từ kho làm sẵn "
+                         "(common/augment.py)")
+    ap.add_argument("--musan_dir", default=None, help="A1/A1b: thư mục có musan_train.npy + musan_train_index.csv")
+    ap.add_argument("--opus_bank_dir", default=None,
+                    help="A1b: thư mục kho Opus (tools/build_opus_bank.py); nhiều thư mục cách nhau bằng dấu phẩy")
     for k in DATA_KEYS:
         ap.add_argument(f"--{k}", default=None, help="ghi đè data.%s trong config" % k)
     ap.add_argument("--num_workers", type=int, default=None)
@@ -253,7 +256,11 @@ def main(argv=None) -> dict:
     os.makedirs(args.out_dir, exist_ok=True)
     p = lambda name: os.path.join(args.out_dir, name)  # noqa: E731
 
-    augment = build_augment(args.aug, args.musan_dir)
+    augment = build_augment(args.aug, args.musan_dir, args.opus_bank_dir)
+    bank = getattr(augment, "bank", None)
+    if bank is not None and bank.configs[0].get("train_protocol_md5") != md5sum(dcfg["train_protocol"]):
+        raise ValueError(f"kho Opus {bank.dirs} tạo từ protocol train md5 {bank.configs[0].get('train_protocol_md5')} "
+                         f"!= {dcfg['train_protocol']} đang dùng")
     if augment is not None:
         cfg["augment"] = augment.describe()
     elif "augment" in cfg:
@@ -296,6 +303,10 @@ def main(argv=None) -> dict:
             for key in ("musan_index_md5", "order", "p", "rawboost", "musan", "opus"):
                 if old.get(key) != new.get(key):
                     raise ValueError(f"augment.{key} khác last.pt: {old.get(key)} != {new.get(key)}")
+            ob, nb = old.get("bank") or {}, new.get("bank") or {}
+            for key in ("K", "seed_tag", "index_md5"):  # kho Opus (A1b): đường dẫn được đổi, nội dung thì không
+                if ob.get(key) != nb.get(key):
+                    raise ValueError(f"augment.bank.{key} khác last.pt: {ob.get(key)} != {nb.get(key)}")
         model.load_state_dict(ck["model"])
         opt.load_state_dict(ck["optimizer"])
         if sched is not None and ck["scheduler"] is not None:
