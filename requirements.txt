@@ -5,3 +5,4 @@ soundfile>=0.13   # OGG/Opus trong bộ nhớ cho augment A1 (libsndfile >= 1.1)
 pandas
 pyyaml
 pytest
+transformers   # XLS-R (models/xlsr_aasist, B); Kaggle đã có sẵn
