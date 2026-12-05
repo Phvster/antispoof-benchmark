@@ -64,6 +64,21 @@ def test_count_check_and_bad_input(tmp_path):
         convert_itw(["--src", str(rel2), "--out_dir", str(tmp_path / "p2"), "--no_count_check"])
 
 
+def test_full_count_check_speakers_only_warn(tmp_path, capsys):
+    """Đủ 31.779 dòng / 19.963 thật -> qua; số người nói khác 58 (bản Kaggle có 54) chỉ cảnh báo."""
+    rel = tmp_path / "full"
+    rel.mkdir()
+    lines = ["file,speaker,label"] + [f"{i}.wav,Spk {i % 54},{'bona-fide' if i < 19963 else 'spoof'}"
+                                      for i in range(31779)]
+    (rel / "meta.csv").write_text("\n".join(lines) + "\n", encoding="utf-8")
+    res = convert_itw(["--src", str(rel), "--out_dir", str(tmp_path / "p")])
+    assert res["rows"] == 31779 and res["bona"] == 19963 and res["speakers"] == 54
+    assert "CHÚ Ý" in capsys.readouterr().out
+    (rel / "meta.csv").write_text("\n".join(lines[:-1]) + "\n", encoding="utf-8")  # thiếu 1 dòng -> dừng
+    with pytest.raises(ValueError, match="rows"):
+        convert_itw(["--src", str(rel), "--out_dir", str(tmp_path / "p")])
+
+
 def test_scan_flags_other_sample_rate(tmp_path):
     rel = tmp_path / "r"
     rel.mkdir()

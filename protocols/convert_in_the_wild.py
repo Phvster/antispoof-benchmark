@@ -36,8 +36,11 @@ OUT_NAME = "itw_eval.csv"
 TEST_NAME = "itw"
 SPOOF_ATTACK = "itw"
 LABEL_MAP = {"bona-fide": 1, "bonafide": 1, "spoof": 0}
-# Số liệu công bố của bản phát hành: kiểm để bắt lỗi thiếu file / đảo nhãn.
-EXPECTED = {"rows": 31779, "bona": 19963, "speakers": 58}
+# Số liệu của bản phát hành: kiểm để bắt lỗi thiếu file / đảo nhãn (sai -> dừng).
+EXPECTED = {"rows": 31779, "bona": 19963}
+# Bài báo ghi 58 người; meta.csv của bản trên Kaggle (phvster dùng abdallamohamed312/in-the-wild-audio-deepfake,
+# khớp đúng số dòng + số file thật) có 54 tên khác nhau -> số người nói chỉ CẢNH BÁO, không dừng.
+SPEAKERS_PAPER = 58
 
 
 def convert(meta_path: str, dst: str) -> list[dict]:
@@ -108,6 +111,9 @@ def main(argv=None) -> dict:
         for k, v in EXPECTED.items():
             if res[k] != v:
                 raise ValueError(f"{k} = {res[k]}, bản phát hành công bố {v} -> sai bản / thiếu file / đảo nhãn?")
+        if res["speakers"] != SPEAKERS_PAPER:
+            print(f"CHÚ Ý: meta.csv có {res['speakers']} tên người nói (bài báo ghi {SPEAKERS_PAPER}); "
+                  "số dòng và số file thật khớp nên vẫn tiếp tục.")
     print(f"itw   rows={res['rows']} label1(thật)={res['bona']} label0(giả)={res['spoof']} "
           f"speakers={res['speakers']}")
     print(f"      md5 src {res['md5_src']}  {meta}")

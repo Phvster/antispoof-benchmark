@@ -57,4 +57,4 @@ Không có điểm ASV → không tính min t-DCF; EER theo attack chỉ có m�
 
 | File | Số dòng | Thật / giả | Người nói | md5 meta.csv gốc | md5 file CSV |
 |---|---|---|---|---|---|
-| itw_eval.csv | 31.779 | 19.963 / 11.816 | 58 | _chưa có_ | _chưa có_ |
+| itw_eval.csv | 31.779 | 19.963 / 11.816 | 54 (bài báo ghi 58) | _chưa có_ | _chưa có_ |
