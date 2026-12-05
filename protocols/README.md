@@ -54,7 +54,8 @@ của từng file), nên không phụ thuộc cách nén FLAC. Tạo từ commit
 phát hành gốc (Müller et al., Interspeech 2022). `file_id` = tên file bỏ `.wav`; `bona-fide` → 1, `spoof` → 0;
 `attack_id` = `-` (thật) / `itw` (giả, bộ dữ liệu không ghi công cụ tạo deepfake); `subset = eval`. Tên test: **`itw`**.
 Không có điểm ASV → không tính min t-DCF; EER theo attack chỉ có một nhóm `itw` (= EER toàn tập).
+Nguồn: Kaggle Dataset `abdallamohamed312/in-the-wild-audio-deepfake` (`meta.csv` ở gốc, `.wav` ở thư mục con).
 
 | File | Số dòng | Thật / giả | Người nói | md5 meta.csv gốc | md5 file CSV |
 |---|---|---|---|---|---|
-| itw_eval.csv | 31.779 | 19.963 / 11.816 | 54 (bài báo ghi 58) | _chưa có_ | _chưa có_ |
+| itw_eval.csv | 31.779 | 19.963 / 11.816 | 54 (bài báo ghi 58) | `6315d9c1b5d450398b0fb340af79c3e4` | `934988d08c35633806c4b18829196aa0` |

@@ -138,7 +138,8 @@ tham số A1; nhánh có Opus (p = 0,5) lấy 1 trong K = 8 biến thể làm s�
 ## 3d. In-the-Wild (`prepare_itw.ipynb`, chỉ để chấm)
 
 1. Gắn input: bản phát hành gốc In-the-Wild (thư mục có `meta.csv` + `0.wav` … `31778.wav`; Kaggle có bản công khai, hoặc
-   tải từ trang tác giả rồi upload). `ITW_DIR = None` → notebook tự tìm `meta.csv` trong `/kaggle/input`.
+   tải từ trang tác giả rồi upload). `ITW_DIR = None`, `ITW_AUDIO_DIR = None` → notebook tự tìm `meta.csv` trong `/kaggle/input` và thư mục chứa `0.wav`
+   (bản `abdallamohamed312/in-the-wild-audio-deepfake`: `.wav` nằm trong thư mục con).
 2. `REPO_REF` = hash commit có `protocols/convert_in_the_wild.py`. Accelerator None, Internet bật, secret `GITHUB_TOKEN`.
 3. Save & Run All. Cell 2 kiểm số dòng / nhãn / người nói theo số công bố (31.779 dòng / 19.963 thật; số người nói chỉ cảnh báo: meta.csv có 54, bài báo ghi 58) và quét header
    audio: có file không phải 16 kHz mono thì notebook DỪNG (mang `itw_audio_scan.json` về). Cell 3 so WAV == NPY.
