@@ -47,3 +47,14 @@ của từng file), nên không phụ thuộc cách nén FLAC. Tạo từ commit
 |---|---|---|---|
 | la19evalopus16 | Opus 16 kbps | 71.237 | `08261ec32918694e4044646c8fece4e9` |
 | la19evalnoiseopus16 | MUSAN heldout SNR 5–20 dB → Opus 16 kbps | 71.237 | `c409fa3e4b3d047ad011108adf203bc7` |
+
+## In-the-Wild (chỉ để chấm)
+
+`itw_eval.csv`: sinh bằng `kaggle/prepare_itw.ipynb` (`python -m protocols.convert_in_the_wild`) từ `meta.csv` của bản
+phát hành gốc (Müller et al., Interspeech 2022). `file_id` = tên file bỏ `.wav`; `bona-fide` → 1, `spoof` → 0;
+`attack_id` = `-` (thật) / `itw` (giả, bộ dữ liệu không ghi công cụ tạo deepfake); `subset = eval`. Tên test: **`itw`**.
+Không có điểm ASV → không tính min t-DCF; EER theo attack chỉ có một nhóm `itw` (= EER toàn tập).
+
+| File | Số dòng | Thật / giả | Người nói | md5 meta.csv gốc | md5 file CSV |
+|---|---|---|---|---|---|
+| itw_eval.csv | 31.779 | 19.963 / 11.816 | 58 | _chưa có_ | _chưa có_ |

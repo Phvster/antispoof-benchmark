@@ -6,6 +6,7 @@
 | `aasist_l.ipynb` | **GPU T4 ×2** | chấm pretrained, train 2 seed song song, resume, xuất file điểm |
 | `prepare_musan.ipynb` | None (CPU) | một lần, chỉ cho A1: MUSAN noise + music → kho `.npy` → tạo Dataset |
 | `build_opus_bank.ipynb` | None (CPU) | cho A1b: kho Opus làm sẵn từ tập train; 2 tập chấm Opus từ 2019 LA eval |
+| `prepare_itw.ipynb` | None (CPU) | một lần: In-the-Wild (chỉ chấm) → protocol `itw_eval.csv` + `itw_npy.tar` → tạo Dataset |
 
 Cả hai cần **Internet: bật**. Chạy bằng **Save Version → Save & Run All (Commit)**. Không chạy tay từng cell,
 vì phiên tương tác bị ngắt khi đóng tab.
@@ -133,6 +134,18 @@ tham số A1; nhánh có Opus (p = 0,5) lấy 1 trong K = 8 biến thể làm s�
    # --audio_dir /tmp/la19evalnoiseopus16/flac --ext .flac --test_name la19evalnoiseopus16
    ```
    (Nếu Kaggle đã tự giải nén tar khi tạo dataset thì dùng thẳng thư mục `flac/` trong dataset.)
+
+## 3d. In-the-Wild (`prepare_itw.ipynb`, chỉ để chấm)
+
+1. Gắn input: bản phát hành gốc In-the-Wild (thư mục có `meta.csv` + `0.wav` … `31778.wav`; Kaggle có bản công khai, hoặc
+   tải từ trang tác giả rồi upload). `ITW_DIR = None` → notebook tự tìm `meta.csv` trong `/kaggle/input`.
+2. `REPO_REF` = hash commit có `protocols/convert_in_the_wild.py`. Accelerator None, Internet bật, secret `GITHUB_TOKEN`.
+3. Save & Run All. Cell 2 kiểm số dòng / nhãn / người nói theo số công bố (31.779 / 19.963 thật / 58) và quét header
+   audio: có file không phải 16 kHz mono thì notebook DỪNG (mang `itw_audio_scan.json` về). Cell 3 so WAV == NPY.
+4. Ghi 2 md5 (meta.csv gốc, `itw_eval.csv`) vào `protocols/README.md`. **New Dataset** từ output.
+5. Chấm: `mkdir -p /tmp/itw_npy && tar -xf <dataset>/itw_npy.tar -C /tmp/itw_npy`, rồi `common.score_export` với
+   `--protocol <dataset>/protocols/itw_eval.csv --audio_dir /tmp/itw_npy/eval --ext .npy --test_name itw`.
+   Không có điểm ASV → `eval/score.py` không truyền `--asv_scores`. Ngưỡng: dev 2019 LA như mọi tập.
 
 ## 4. t-DCF
 

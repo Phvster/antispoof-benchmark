@@ -21,6 +21,8 @@ Nếu file này khác tài liệu đó → tài liệu thắng; cập nhật l�
 - Tập chấm Opus (từ 2019 LA eval, `tools/make_opus_eval.py`, cùng protocol eval, seed cố định `[3, cond, md5(file_id)]`):
   `la19evalopus16` = chỉ nén Opus 16 kbps; `la19evalnoiseopus16` = MUSAN **heldout** SNR đều 5–20 dB → Opus 16 kbps
   (đường đi thật: nhiễu rồi mới nén). Không RawBoost. md5 `manifest.csv` ghi ở `protocols/README.md`. Dùng để so A0 / A1 / A1b.
+- In-the-Wild: protocol `protocols/itw_eval.csv` (`protocols/convert_in_the_wild.py`), tên test **`itw`**;
+  `attack_id` = `itw` cho file giả; không min t-DCF (không có điểm ASV) — **cần cập nhật vào tài liệu**.
 
 - Nhãn (chốt 26/11/2026): `1 = thật (bona fide)`, `0 = giả (spoof)`. **Điểm càng cao càng THẬT.** Giống code chính thức ASVspoof/AASIST/RawNet2/SSL_Anti-spoofing nên không đổi dấu. Chỉ khi đưa lên Android mới đổi thành `p_fake`.
 - Protocol: cột `file_id, speaker_id, label, attack_id, subset`; ghi md5 từng file protocol vào bảng kết quả.
