@@ -123,8 +123,16 @@ tham số A1; nhánh có Opus (p = 0,5) lấy 1 trong K = 8 biến thể làm s�
 3. **Thêm biến thể** (vd K = 16): `VARIANTS = "8-15"` → dataset mới; sửa `AUG_CONFIGS["A1b"]["bank"]["K"]` (đổi quy ước →
    báo B); notebook train: `OPUS_BANK_DATASET = "<kho 0-7>,<kho 8-15>"`.
 4. **Tập chấm Opus** (`RUN_EVAL_SETS = True`, nên `RUN_BANK = False`, version riêng): `la19evalopus16` (chỉ Opus) và
-   `la19evalnoiseopus16` (MUSAN heldout SNR 5–20 dB → Opus), FLAC 16-bit, cùng protocol eval → chấm bằng `common.score_export`
-   với `--audio_dir <tập>/flac --ext .flac --test_name la19evalopus16`. Ghi md5 `manifest.csv` vào `protocols/README.md`.
+   `la19evalnoiseopus16` (MUSAN heldout SNR 5–20 dB → Opus), FLAC 16-bit, cùng protocol eval. Nhanh gấp ~2: hai notebook
+   song song, `EVAL_CONDITIONS = ["opus"]` / `["noise_opus"]` (~2 giờ mỗi cái). Output Kaggle chỉ giữ ~500 file → mỗi tập
+   là `<tập>/flac.tar` (+ `manifest.csv`, `config.json`). Ghi md5 `manifest.csv` vào `protocols/README.md`.
+   Chấm: giải nén ra ổ local rồi dùng `common.score_export` như tập gốc:
+   ```bash
+   mkdir -p /tmp/la19evalnoiseopus16
+   tar -xf /kaggle/input/.../la19evalnoiseopus16/flac.tar -C /tmp/la19evalnoiseopus16
+   # --audio_dir /tmp/la19evalnoiseopus16/flac --ext .flac --test_name la19evalnoiseopus16
+   ```
+   (Nếu Kaggle đã tự giải nén tar khi tạo dataset thì dùng thẳng thư mục `flac/` trong dataset.)
 
 ## 4. t-DCF
 
