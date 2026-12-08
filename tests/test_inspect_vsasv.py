@@ -91,3 +91,72 @@ def test_speaker_overlap_and_sr_warning(tmp_path, monkeypatch):
     assert ov["per_dir"] == {"data/test": 2, "data/train": 3}
     assert list(ov["overlap"].values()) == [1]  # spk3 ở cả train và test -> phải thấy
     assert any("16 kHz" in w for w in res["warnings"])
+
+
+# ---- schema thật của VSASV bản HF (rev 92de668): file, audio{array: list<double>, sampling_rate}, label = người nói,
+#      utt_type = bonafide / loại giả; chỉ có data/train-xxxxx-of-00432.parquet
+def write_vsasv_like(path, rows, exact=True, row_group_size=4):
+    """rows: list (speaker, utt_type, n_samples)."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    arrays = []
+    for _, _, n in rows:
+        x = RNG.integers(-20000, 20000, n).astype(np.float64) / 32768.0
+        if not exact:
+            x = x + 1e-7
+        arrays.append(x)
+    audio_t = pa.struct([("array", pa.list_(pa.float64())), ("sampling_rate", pa.int64())])
+    t = pa.table({
+        "file": [f"{spk}/{i:05d}.wav" for i, (spk, _, _) in enumerate(rows)],
+        "audio": pa.array([{"array": a, "sampling_rate": 16000} for a in arrays], type=audio_t),
+        "label": [r[0] for r in rows],
+        "utt_type": [r[1] for r in rows],
+    })
+    pq.write_table(t, str(path), row_group_size=row_group_size)
+
+
+def make_vsasv_repo(root, exact=True):
+    root.mkdir(parents=True, exist_ok=True)
+    (root / "README.md").write_text("---\nlicense: cc-by-nc-4.0\n---\n", encoding="utf-8")
+    rows = [(f"id{s:05d}", t, int(RNG.integers(8000, 40000)))
+            for s in range(6) for t in (["bonafide"] * 3 + (["replay", "vc"] if s % 2 else ["ap"]))]
+    half = len(rows) // 2
+    write_vsasv_like(root / "data" / "train-00000-of-00002.parquet", rows[:half], exact)
+    write_vsasv_like(root / "data" / "train-00001-of-00002.parquet", rows[half:], exact)
+    return rows
+
+
+def test_inspect_vsasv_schema(tmp_path, monkeypatch):
+    import tools.inspect_vsasv as iv
+    monkeypatch.setattr(iv, "LOWCARD", 4)  # 6 người nói giả -> "nhiều giá trị"
+    rows = make_vsasv_repo(tmp_path / "repo")
+    out = tmp_path / "out"
+    res = inspect_main(["--local_dir", str(tmp_path / "repo"), "--out_dir", str(out), "--workers", "2"])
+    assert res["warnings"] == []
+
+    # metadata KHÔNG chứa mẫu audio (bản lỗi trước đọc cả audio.array -> tải 69 GB), có sampling_rate
+    meta = pd.read_csv(out / "meta_all.csv.gz", dtype=str, keep_default_na=False)
+    assert "audio.array" not in meta.columns and "audio.sampling_rate" in meta.columns
+    assert len(meta) == len(rows) and set(meta["audio.sampling_rate"]) == {"16000"}
+
+    # cả row group 0 của 2 file (row_group_size 4) được giải mã; float64 đúng int16/32768
+    a = res["audio_sample"]
+    assert a["n"] == 8 and a["samplerate"] == {"16000": 8} and a["subtype"] == {"double": 8}
+    assert a["int16_exact"] == {"n": 8, "n_exact": 8}
+    total_sec = sum(r[2] for r in rows) / 16000
+    assert abs(res["estimate"]["hours_est"] * 3600 - total_sec) / total_sec < 0.15
+
+    # người nói = label, thư mục đầu của `file` khớp label 100 %
+    assert res["path_prefix_match"]["file"]["match"]["label"] == 1.0
+    g = res["group_stats"]["label"]
+    assert g["by_utt_type"]["bonafide"] == {"rows": 18, "speakers": 6,
+                                            "rows_per_speaker": {"n": 6, "min": 3.0, "median": 3.0,
+                                                                 "mean": 3.0, "max": 3.0}}
+    assert g["by_utt_type"]["ap"]["speakers"] == 3 and g["by_utt_type"]["vc"]["speakers"] == 3
+    assert g["speakers_by_n_utt_type"] == {"2": 3, "3": 3}
+
+
+def test_inspect_vsasv_not_int16(tmp_path):
+    make_vsasv_repo(tmp_path / "repo", exact=False)
+    res = inspect_main(["--local_dir", str(tmp_path / "repo"), "--out_dir", str(tmp_path / "out")])
+    assert res["audio_sample"]["int16_exact"]["n_exact"] == 0
+    assert any("int16" in w for w in res["warnings"])

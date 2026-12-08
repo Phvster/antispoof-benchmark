@@ -86,17 +86,34 @@ def _dir(rel: str, depth: int = 2) -> str:
 
 
 # ---------------------------------------------------------------- parquet
+def _is_float_list(t) -> bool:
+    import pyarrow as pa
+    return (pa.types.is_list(t) or pa.types.is_large_list(t)) and pa.types.is_floating(t.value_type)
+
+
+def _is_heavy(t) -> bool:
+    """Kiểu có thể chứa dữ liệu audio (list / binary, kể cả lồng trong struct) -> không bao giờ đọc làm metadata."""
+    import pyarrow as pa
+    if pa.types.is_struct(t):
+        return any(_is_heavy(c.type) for c in t)
+    return (pa.types.is_list(t) or pa.types.is_large_list(t) or pa.types.is_binary(t)
+            or pa.types.is_large_binary(t))
+
+
 def audio_field(schema) -> tuple[str | None, str | None]:
-    """(tên cột audio, kiểu): struct có `bytes` (kiểu HF Audio) | binary | array (list số)."""
+    """(tên cột audio, kiểu): struct {bytes, path} (HF Audio, file nén) | struct {array, sampling_rate}
+    (HF Audio đã giải mã, vd VSASV bản HF) | binary | array (list số)."""
     import pyarrow as pa
     cands = []
     for f in schema:
         t = f.type
         if pa.types.is_struct(t) and any(c.name == "bytes" for c in t):
             cands.append((0, f.name, "struct_bytes"))
+        elif pa.types.is_struct(t) and any(c.name == "array" and _is_float_list(c.type) for c in t):
+            cands.append((0, f.name, "struct_array"))
         elif pa.types.is_binary(t) or pa.types.is_large_binary(t):
             cands.append((1, f.name, "binary"))
-        elif (pa.types.is_list(t) or pa.types.is_large_list(t)) and pa.types.is_floating(t.value_type):
+        elif _is_float_list(t):
             cands.append((2, f.name, "array"))
     if not cands:
         return None, None
@@ -124,14 +141,15 @@ def parquet_footer(fs, f: dict) -> dict:
 
 
 def read_meta(fs, f: dict, acol: str | None, akind: str | None) -> pd.DataFrame:
-    """Mọi cột trừ dữ liệu audio; với struct kiểu HF Audio lấy thêm trường `path` (tên file gốc)."""
+    """Mọi cột nhẹ (không list / binary) trừ audio; với struct audio lấy thêm trường nhẹ của nó
+    (`path` của {bytes, path}, `sampling_rate` của {array, sampling_rate}). Không bao giờ đọc mẫu audio."""
     import pyarrow.parquet as pq
     with fs.open(f["path"], "rb", block_size=2 ** 20) as fh:
         pf = pq.ParquetFile(fh)
         schema = pf.schema_arrow
-        cols = [c.name for c in schema if c.name != acol]
-        if akind == "struct_bytes" and any(c.name == "path" for c in schema.field(acol).type):
-            cols.append(f"{acol}.path")
+        cols = [c.name for c in schema if c.name != acol and not _is_heavy(c.type)]
+        if acol is not None and akind in ("struct_bytes", "struct_array"):
+            cols += [f"{acol}.{c.name}" for c in schema.field(acol).type if not _is_heavy(c.type)]
         n = pf.metadata.num_rows
         t = pf.read(columns=cols) if cols else None
     if t is None:
@@ -143,40 +161,68 @@ def read_meta(fs, f: dict, acol: str | None, akind: str | None) -> pd.DataFrame:
     return df
 
 
-def sample_audio(fs, f: dict, acol: str, akind: str, n_rows: int, sr_col: str | None) -> list[dict]:
-    """Giải mã header n_rows dòng đầu (chỉ đọc row group đầu tiên của cột audio)."""
+def int16_check(x: np.ndarray) -> dict:
+    """Mẫu float có đúng là int16 / 32768 không (đổi về int16 không mất gì -> load_audio(.npy) khớp)."""
+    if x.size == 0:
+        return {"int16_exact": False, "peak": 0.0}
+    y = x.astype(np.float64) * 32768.0
+    exact = bool(np.all(y == np.round(y)) and y.min() >= -32768 and y.max() <= 32767)
+    return {"int16_exact": exact, "peak": float(np.abs(x).max())}
+
+
+def sample_audio(fs, f: dict, acol: str, akind: str, n_rows: int,
+                 sr_col: str | None) -> tuple[list[dict], int, float]:
+    """Đọc TRỌN row group 0 của cột audio. Trả (bản ghi từng dòng, byte nén của cột audio trong row group 0,
+    tổng giây của row group 0): byte / giây đúng như parquet lưu -> ước lượng giờ audio cả bộ từ footer.
+    n_rows > 0: chỉ giữ n_rows bản ghi đầu (tỉ lệ vẫn tính trên cả row group)."""
     import pyarrow.parquet as pq
     out = []
     with fs.open(f["path"], "rb") as fh:
         pf = pq.ParquetFile(fh)
-        cols = [acol] + ([sr_col] if sr_col else [])
-        batch = next(pf.iter_batches(batch_size=n_rows, columns=cols), None)
-    if batch is None:
-        return out
-    rows = batch.to_pylist()
-    for i, r in enumerate(rows):
-        rec = {"_parquet": f["rel"], "_row": i}
-        v = r[acol]
-        try:
-            if akind == "array":
-                sr = r.get(sr_col) if sr_col else None
-                rec.update(format="array", samplerate=sr, channels=1, n_samples=len(v),
-                           duration=(len(v) / sr) if sr else None, n_bytes=None)
-            else:
-                b = v["bytes"] if akind == "struct_bytes" else v
-                if akind == "struct_bytes":
-                    rec["path"] = v.get("path")
+        if pf.metadata.num_row_groups == 0:
+            return out, 0, 0.0
+        rg = pf.metadata.row_group(0)
+        rg_bytes = sum(rg.column(j).total_compressed_size for j in range(rg.num_columns)
+                       if rg.column(j).path_in_schema.split(".")[0] == acol)
+        t = pf.read_row_group(0, columns=[acol] + ([sr_col] if sr_col else []))
+    col = t.column(acol).combine_chunks()
+    if akind in ("struct_array", "array"):
+        # numpy trên buffer arrow, không đổi sang list Python (row group có thể vài trăm MB)
+        lst = col.field("array") if akind == "struct_array" else col
+        offs = lst.offsets.to_numpy()
+        vals = lst.values.to_numpy(zero_copy_only=False)
+        if akind == "struct_array" and col.type.get_field_index("sampling_rate") >= 0:
+            srs = col.field("sampling_rate").to_numpy(zero_copy_only=False)
+        elif sr_col:
+            srs = t.column(sr_col).to_numpy()
+        else:
+            srs = [None] * len(col)
+        for i in range(len(col)):
+            x = vals[offs[i]:offs[i + 1]]
+            sr = int(srs[i]) if srs[i] is not None else None
+            rec = {"_parquet": f["rel"], "_row": i, "format": akind, "subtype": str(lst.type.value_type),
+                   "samplerate": sr, "channels": 1, "n_samples": len(x),
+                   "duration": (len(x) / sr) if sr else None, "n_bytes": None}
+            rec.update(int16_check(x))
+            out.append(rec)
+    else:
+        for i, v in enumerate(col.to_pylist()):
+            rec = {"_parquet": f["rel"], "_row": i}
+            b = v["bytes"] if akind == "struct_bytes" else v
+            if akind == "struct_bytes":
+                rec["path"] = v.get("path")
+            try:
                 if b is None:
-                    rec["error"] = "bytes rỗng (audio chỉ có path?)"
-                else:
-                    info = sf.info(io.BytesIO(b))
-                    rec.update(format=info.format, subtype=info.subtype, samplerate=info.samplerate,
-                               channels=info.channels, n_samples=info.frames,
-                               duration=info.frames / info.samplerate, n_bytes=len(b))
-        except Exception as e:
-            rec["error"] = f"{type(e).__name__}: {e}"
-        out.append(rec)
-    return out
+                    raise ValueError("bytes rỗng (audio chỉ có path?)")
+                info = sf.info(io.BytesIO(b))
+                rec.update(format=info.format, subtype=info.subtype, samplerate=info.samplerate,
+                           channels=info.channels, n_samples=info.frames,
+                           duration=info.frames / info.samplerate, n_bytes=len(b))
+            except Exception as e:
+                rec["error"] = f"{type(e).__name__}: {e}"
+            out.append(rec)
+    secs = sum(r.get("duration") or 0 for r in out)
+    return (out[:n_rows] if n_rows else out), rg_bytes, secs
 
 
 def pick_spread(items: list, k: int) -> list:
@@ -242,6 +288,54 @@ def speaker_like(meta: pd.DataFrame) -> dict:
     return out
 
 
+def _speaker_cols(meta: pd.DataFrame) -> list[str]:
+    return [c for c in meta.columns if c not in ("_row", "_parquet", "_dir")
+            and LOWCARD < meta[c].astype(str).nunique() <= 0.5 * len(meta)]
+
+
+def _low_cols(meta: pd.DataFrame) -> list[str]:
+    return [c for c in meta.columns if c not in ("_row", "_parquet")
+            and meta[c].astype(str).nunique() <= min(LOWCARD, 20)]
+
+
+def group_stats(meta: pd.DataFrame) -> dict:
+    """Với mỗi ứng viên người nói S và mỗi cột ít giá trị C (vd utt_type): theo từng giá trị của C, bao nhiêu
+    người nói, mỗi người nói bao nhiêu dòng -> chọn K cho lấy mẫu phân tầng, thấy người nói nào thiếu loại nào."""
+    out = {}
+    for sc in _speaker_cols(meta):
+        s = meta[sc].astype(str)
+        per_spk = s.value_counts()
+        d = {"rows_per_speaker": _stats([float(v) for v in per_spk.values]),
+             "quantiles_rows_per_speaker": {str(q): float(per_spk.quantile(q)) for q in (0.1, 0.25, 0.5, 0.75, 0.9)}}
+        for lc in _low_cols(meta):
+            g = {}
+            for v, sub in meta.groupby(meta[lc].astype(str)):
+                vc = sub[sc].astype(str).value_counts()
+                g[v] = {"rows": int(len(sub)), "speakers": int(len(vc)),
+                        "rows_per_speaker": _stats([float(x) for x in vc.values])}
+            d[f"by_{lc}"] = g
+            n_types = meta.groupby(s)[lc].nunique()
+            d[f"speakers_by_n_{lc}"] = {str(k): int(v) for k, v in n_types.value_counts().sort_index().items()}
+        out[sc] = d
+    return out
+
+
+def path_prefix_match(meta: pd.DataFrame) -> dict:
+    """Cột kiểu đường dẫn (vd `file` = idXXXXX/00000.wav): thư mục đầu có trùng cột người nói không."""
+    out = {}
+    for pc in meta.columns:
+        if pc.startswith("_") or not (meta[pc].dtype == object or pd.api.types.is_string_dtype(meta[pc])):
+            continue
+        v = meta[pc].astype(str)
+        if v.str.contains("/").mean() < 0.9:
+            continue
+        pre = v.str.split("/").str[0]
+        out[pc] = {"n_prefix": int(pre.nunique()),
+                   "match": {sc: float((pre == meta[sc].astype(str)).mean()) for sc in _speaker_cols(meta)
+                             if sc != pc}}
+    return out
+
+
 def _stats(xs: list[float]) -> dict | None:
     xs = [x for x in xs if x is not None]
     if not xs:
@@ -303,6 +397,7 @@ def inspect(args) -> dict:
 
     # 4. mẫu audio: rải đều trong mỗi thư mục
     sample = []
+    rg_bytes_tot, rg_secs_tot = 0, 0.0
     groups = defaultdict(list)
     for f, r in zip(pqs, foot):
         if r["audio_col"]:
@@ -311,7 +406,12 @@ def inspect(args) -> dict:
     for f, r in jobs:
         sr_col = next((c for c in ("sampling_rate", "sample_rate", "sr") if c in meta.columns), None) \
             if r["audio_kind"] == "array" else None
-        sample += sample_audio(fs, f, r["audio_col"], r["audio_kind"], args.audio_rows, sr_col)
+        recs, rb, rs = sample_audio(fs, f, r["audio_col"], r["audio_kind"], args.audio_rows, sr_col)
+        sample += recs
+        rg_bytes_tot += rb
+        rg_secs_tot += rs
+        print(f"mẫu audio {f['rel']}: {len(recs)} dòng, row group 0 = {rb / 1e6:.1f} MB nén, {rs / 60:.1f} phút",
+              flush=True)
     loose = [f for f in files if f["ext"] in AUDIO_EXT]  # audio để rời (không trong parquet), nếu có
     for f in pick_spread(loose, args.audio_files_per_dir * max(1, len({_dir(x["rel"]) for x in loose}))):
         rec = {"_parquet": None, "_row": None, "path": f["rel"]}
@@ -324,7 +424,7 @@ def inspect(args) -> dict:
             rec["error"] = f"{type(e).__name__}: {e}"
         sample.append(rec)
     sdf = pd.DataFrame(sample)
-    for c in ("error", "format", "subtype", "samplerate", "channels", "duration", "n_bytes"):
+    for c in ("error", "format", "subtype", "samplerate", "channels", "duration", "n_bytes", "int16_exact"):
         if c not in sdf:
             sdf[c] = None
     if len(sdf):
@@ -334,14 +434,24 @@ def inspect(args) -> dict:
     # 5. ước lượng dung lượng
     warnings = []
     est = {}
-    if len(ok) and ok["n_bytes"].notna().any():
-        bps = float(ok["n_bytes"].sum() / ok["duration"].sum())  # byte audio gốc / giây (mẫu)
-        audio_bytes = int(fdf["audio_bytes"].sum()) + sum(f["size"] for f in loose)
-        hours = audio_bytes / bps / 3600
-        est = {"bytes_per_sec_sample": bps, "audio_bytes_total": audio_bytes, "hours_est": hours,
-               "npy_int16_gb_est": hours * 3600 * NPY_BYTES_PER_SEC / 1e9,
-               "note": "ước lượng từ mẫu; parquet nén lại byte audio nên có thể lệch vài %"}
+    hours = 0.0
+    if rg_secs_tot > 0:  # parquet: byte nén cột audio (footer, cả bộ) / tỉ lệ byte nén mỗi giây (row group mẫu)
+        bps = rg_bytes_tot / rg_secs_tot
+        est["parquet"] = {"bytes_per_sec": bps, "audio_bytes_total": int(fdf["audio_bytes"].sum()),
+                          "sample_minutes": rg_secs_tot / 60}
+        hours += est["parquet"]["audio_bytes_total"] / bps / 3600
+    loose_ok = ok[ok["_parquet"].isna()] if len(ok) else ok
+    if len(loose_ok) and loose_ok["duration"].sum() > 0:  # audio để rời: byte file / giây
+        bps = float(loose_ok["n_bytes"].sum() / loose_ok["duration"].sum())
+        hours += sum(f["size"] for f in loose) / bps / 3600
+    if hours:
+        est.update(hours_est=hours, npy_int16_gb_est=hours * 3600 * NPY_BYTES_PER_SEC / 1e9,
+                   note="ước lượng từ row group mẫu; tỉ lệ nén khác nhau giữa các file nên lệch vài %")
         print(f"ước lượng: {hours:.0f} giờ audio -> .npy int16 ~{est['npy_int16_gb_est']:.0f} GB")
+    arr = ok[ok["int16_exact"].notna()] if len(ok) else ok
+    if len(arr) and not arr["int16_exact"].astype(bool).all():
+        warnings.append(f"{int((~arr['int16_exact'].astype(bool)).sum())}/{len(arr)} mẫu float KHÔNG đúng int16/32768 "
+                        "-> đổi sang int16 sẽ làm tròn (xem audio_sample.csv)")
     if len(ok):
         srs = Counter(ok["samplerate"].dropna().astype(int))
         chs = Counter(ok["channels"].dropna().astype(int))
@@ -371,6 +481,8 @@ def inspect(args) -> dict:
         "columns": profile_columns(meta) if len(meta) else {},
         "crosstabs": crosstabs(meta) if len(meta) else {},
         "speaker_like_overlap": speaker_like(meta) if len(meta) else {},
+        "group_stats": group_stats(meta) if len(meta) else {},
+        "path_prefix_match": path_prefix_match(meta) if len(meta) else {},
         "audio_sample": {
             "n": int(len(sdf)), "n_error": int(sdf["error"].notna().sum()) if "error" in sdf else 0,
             "format": dict(Counter(ok["format"].dropna())) if len(ok) else {},
@@ -380,6 +492,9 @@ def inspect(args) -> dict:
             "channels": {str(k): v for k, v in Counter(ok["channels"].dropna().astype(int)).items()}
             if len(ok) else {},
             "duration_sec": _stats(list(ok["duration"])) if len(ok) else None,
+            "int16_exact": {"n": int(len(arr)), "n_exact": int(arr["int16_exact"].astype(bool).sum())}
+            if len(arr) else None,
+            "peak": _stats([float(x) for x in arr["peak"]]) if len(arr) and "peak" in arr else None,
         },
         "estimate": est,
         "warnings": warnings,
@@ -399,7 +514,8 @@ def main(argv=None) -> dict:
     ap.add_argument("--local_dir", default=None, help="đọc thư mục local thay vì HF")
     ap.add_argument("--out_dir", required=True)
     ap.add_argument("--audio_files_per_dir", type=int, default=3)
-    ap.add_argument("--audio_rows", type=int, default=20)
+    ap.add_argument("--audio_rows", type=int, default=0,
+                    help="số bản ghi giữ lại mỗi parquet mẫu (0 = cả row group 0)")
     ap.add_argument("--max_small_mb", type=float, default=50)
     ap.add_argument("--max_parquet", type=int, default=None, help="chỉ đọc N parquet đầu (thử nhanh)")
     ap.add_argument("--workers", type=int, default=8)
