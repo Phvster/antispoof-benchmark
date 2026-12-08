@@ -38,6 +38,11 @@ import soundfile as sf
 
 import common  # noqa: F401  (ép stdout UTF-8 trên console Windows)
 
+# HF trả chậm từng lúc (Kaggle 08/12: "read operation timed out" với mặc định 10 s) -> nới timeout. Đặt TRƯỚC khi
+# import huggingface_hub (đọc hằng số lúc import; module này chỉ import nó trong open_fs).
+os.environ.setdefault("HF_HUB_DOWNLOAD_TIMEOUT", "120")
+os.environ.setdefault("HF_HUB_ETAG_TIMEOUT", "60")
+
 DEFAULT_REPO = "hustep-lab/VSASV-Dataset"
 SMALL_EXT = {".md", ".csv", ".tsv", ".txt", ".json", ".jsonl", ".yaml", ".yml", ".lst", ".scp"}
 AUDIO_EXT = {".wav", ".flac", ".mp3", ".ogg", ".opus", ".m4a"}
@@ -170,6 +175,42 @@ def int16_check(x: np.ndarray) -> dict:
     return {"int16_exact": exact, "peak": float(np.abs(x).max())}
 
 
+def get_retry(fs, rpath: str, lpath: str, rel: str, tries: int = 3) -> None:
+    """Tải trọn một file, thử lại khi lỗi mạng (chờ 10 s, 20 s ...)."""
+    import time
+    for k in range(1, tries + 1):
+        try:
+            fs.get_file(rpath, lpath)
+            return
+        except Exception as e:
+            print(f"  tải {rel} lỗi lần {k}/{tries}: {type(e).__name__}: {e}", flush=True)
+            if k == tries:
+                raise
+            time.sleep(10 * k)
+
+
+class open_local:
+    """Đường dẫn local của file: local -> chính nó; HF -> tải TRỌN file về /tmp (thử lại), xoá khi xong.
+    Tải một mạch bền hơn nhiều so với hàng trăm request range khi pyarrow đọc row group qua mạng."""
+
+    def __init__(self, fs, f: dict, tries: int = 3):
+        self.fs, self.f, self.tries, self.tmp = fs, f, tries, None
+
+    def __enter__(self) -> str:
+        import tempfile
+        protos = self.fs.protocol if isinstance(self.fs.protocol, (tuple, list)) else (self.fs.protocol,)
+        if "file" in protos:
+            return self.f["path"]
+        fd, self.tmp = tempfile.mkstemp(suffix=".parquet")
+        os.close(fd)
+        get_retry(self.fs, self.f["path"], self.tmp, self.f["rel"], self.tries)
+        return self.tmp
+
+    def __exit__(self, *exc):
+        if self.tmp and os.path.exists(self.tmp):
+            os.remove(self.tmp)
+
+
 def sample_audio(fs, f: dict, acol: str, akind: str, n_rows: int,
                  sr_col: str | None) -> tuple[list[dict], int, float]:
     """Đọc TRỌN row group 0 của cột audio. Trả (bản ghi từng dòng, byte nén của cột audio trong row group 0,
@@ -177,7 +218,7 @@ def sample_audio(fs, f: dict, acol: str, akind: str, n_rows: int,
     n_rows > 0: chỉ giữ n_rows bản ghi đầu (tỉ lệ vẫn tính trên cả row group)."""
     import pyarrow.parquet as pq
     out = []
-    with fs.open(f["path"], "rb") as fh:
+    with open_local(fs, f) as path, open(path, "rb") as fh:
         pf = pq.ParquetFile(fh)
         if pf.metadata.num_row_groups == 0:
             return out, 0, 0.0
@@ -366,10 +407,14 @@ def inspect(args) -> dict:
 
     # 1. file nhỏ
     small = [f for f in files if f["ext"] in SMALL_EXT and f["size"] <= args.max_small_mb * 2 ** 20]
+    small_failed = []
     for f in small:
         dst = os.path.join(args.out_dir, "raw", *f["rel"].split("/"))
         os.makedirs(os.path.dirname(dst), exist_ok=True)
-        fs.get(f["path"], dst)
+        try:
+            get_retry(fs, f["path"], dst, f["rel"])
+        except Exception as e:
+            small_failed.append(f"{f['rel']}: {type(e).__name__}: {e}")
     print(f"tải {len(small)} file nhỏ vào raw/: {[f['rel'] for f in small][:20]}")
 
     # 2. footer parquet
@@ -398,6 +443,7 @@ def inspect(args) -> dict:
     # 4. mẫu audio: rải đều trong mỗi thư mục
     sample = []
     rg_bytes_tot, rg_secs_tot = 0, 0.0
+    sample_failed = []
     groups = defaultdict(list)
     for f, r in zip(pqs, foot):
         if r["audio_col"]:
@@ -406,7 +452,12 @@ def inspect(args) -> dict:
     for f, r in jobs:
         sr_col = next((c for c in ("sampling_rate", "sample_rate", "sr") if c in meta.columns), None) \
             if r["audio_kind"] == "array" else None
-        recs, rb, rs = sample_audio(fs, f, r["audio_col"], r["audio_kind"], args.audio_rows, sr_col)
+        try:
+            recs, rb, rs = sample_audio(fs, f, r["audio_col"], r["audio_kind"], args.audio_rows, sr_col)
+        except Exception as e:  # một file mẫu lỗi mạng không được làm mất cả lần khảo sát
+            sample_failed.append(f"{f['rel']}: {type(e).__name__}: {e}")
+            print(f"BỎ QUA mẫu audio {f['rel']}: {type(e).__name__}: {e}", flush=True)
+            continue
         sample += recs
         rg_bytes_tot += rb
         rg_secs_tot += rs
@@ -461,6 +512,10 @@ def inspect(args) -> dict:
             warnings.append(f"có file nhiều kênh: {dict(chs)}")
     if len(sdf) and "error" in sdf and sdf["error"].notna().any():
         warnings.append(f"{int(sdf['error'].notna().sum())} mẫu audio không giải mã được (xem audio_sample.csv)")
+    if small_failed:
+        warnings.append(f"không tải được {len(small_failed)} file nhỏ: {small_failed}")
+    if sample_failed:
+        warnings.append(f"{len(sample_failed)}/{len(jobs)} parquet mẫu không đọc được (mạng?): {sample_failed}")
     if len(schemas) > 1:
         warnings.append(f"{len(schemas)} schema parquet khác nhau (xem schemas trong JSON)")
     if len(fdf) and fdf["audio_col"].isna().any():

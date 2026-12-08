@@ -160,3 +160,55 @@ def test_inspect_vsasv_not_int16(tmp_path):
     res = inspect_main(["--local_dir", str(tmp_path / "repo"), "--out_dir", str(tmp_path / "out")])
     assert res["audio_sample"]["int16_exact"]["n_exact"] == 0
     assert any("int16" in w for w in res["warnings"])
+
+
+# ---- mạng chậm (Kaggle 08/12: HF "read operation timed out"): parquet mẫu tải trọn file về /tmp, có thử lại;
+#      lỗi hẳn thì chỉ cảnh báo, vẫn ghi JSON
+def _fake_remote_fs(fail_times):
+    """Hệ file 'từ xa' giả: get_file lỗi `fail_times` lần đầu (None = lỗi mãi), sau đó chép như local."""
+    from fsspec.implementations.local import LocalFileSystem
+
+    class FakeRemote(LocalFileSystem):
+        protocol = "fakehf"
+        cachable = False
+        calls = 0
+        tmp_paths = []
+
+        def get_file(self, rpath, lpath, **kw):
+            type(self).calls += 1
+            type(self).tmp_paths.append(lpath)
+            if fail_times is None or type(self).calls <= fail_times:
+                raise TimeoutError("The read operation timed out")
+            return super().get_file(rpath, lpath, **kw)
+    return FakeRemote()
+
+
+def _patch_remote(monkeypatch, repo, fs):
+    import tools.inspect_vsasv as iv
+    root = fs._strip_protocol(str(repo)).rstrip("/")
+    monkeypatch.setattr(iv, "open_fs", lambda *a, **k: (fs, root, "sha-test"))
+    monkeypatch.setattr("time.sleep", lambda s: None)
+
+
+def test_remote_sample_retry_and_cleanup(tmp_path, monkeypatch):
+    make_vsasv_repo(tmp_path / "repo")
+    fs = _fake_remote_fs(fail_times=1)
+    _patch_remote(monkeypatch, tmp_path / "repo", fs)
+    res = inspect_main(["--repo", "x/y", "--out_dir", str(tmp_path / "out"), "--workers", "1"])
+    assert res["warnings"] == [] and res["revision_sha"] == "sha-test"
+    assert res["audio_sample"]["n"] == 8 and res["audio_sample"]["int16_exact"]["n_exact"] == 8
+    # README: lỗi + thử lại thành công (2 lần gọi); 2 parquet mẫu: mỗi file một lần
+    assert type(fs).calls == 4
+    tmp_pq = [p for p in type(fs).tmp_paths if p.endswith(".parquet")]
+    assert len(tmp_pq) == 2 and not any(__import__("os").path.exists(p) for p in tmp_pq)  # file tạm đã xoá
+
+
+def test_remote_sample_fail_is_warning(tmp_path, monkeypatch):
+    make_vsasv_repo(tmp_path / "repo")
+    _patch_remote(monkeypatch, tmp_path / "repo", _fake_remote_fs(fail_times=None))
+    out = tmp_path / "out"
+    res = inspect_main(["--repo", "x/y", "--out_dir", str(out), "--workers", "1"])
+    assert res["audio_sample"]["n"] == 0 and res["parquet"]["rows_total"] == 27
+    assert any("2/2 parquet mẫu không đọc được" in w for w in res["warnings"])
+    assert any("không tải được 1 file nhỏ" in w for w in res["warnings"])
+    assert (out / "vsasv_inspect.json").exists() and (out / "meta_all.csv.gz").exists()
