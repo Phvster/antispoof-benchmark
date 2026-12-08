@@ -6,6 +6,7 @@
 | `aasist_l.ipynb` | **GPU T4 ×2** | chấm pretrained, train 2 seed song song, resume, xuất file điểm |
 | `prepare_musan.ipynb` | None (CPU) | một lần, chỉ cho A1: MUSAN noise + music → kho `.npy` → tạo Dataset |
 | `build_opus_bank.ipynb` | None (CPU) | cho A1b: kho Opus làm sẵn từ tập train; 2 tập chấm Opus từ 2019 LA eval |
+| `inspect_vsasv.ipynb` | None (CPU) | VSASV bản HF 2024: khảo sát cấu trúc (chỉ đọc), chưa sinh protocol |
 
 Cả hai cần **Internet: bật**. Chạy bằng **Save Version → Save & Run All (Commit)**. Không chạy tay từng cell,
 vì phiên tương tác bị ngắt khi đóng tab.
@@ -125,6 +126,20 @@ tham số A1; nhánh có Opus (p = 0,5) lấy 1 trong K = 8 biến thể làm s�
 4. **Tập chấm Opus** (`RUN_EVAL_SETS = True`, nên `RUN_BANK = False`, version riêng): `la19evalopus16` (chỉ Opus) và
    `la19evalnoiseopus16` (MUSAN heldout SNR 5–20 dB → Opus), FLAC 16-bit, cùng protocol eval → chấm bằng `common.score_export`
    với `--audio_dir <tập>/flac --ext .flac --test_name la19evalopus16`. Ghi md5 `manifest.csv` vào `protocols/README.md`.
+
+## 3e. VSASV bản HF 2024 — bước 1: khảo sát (`inspect_vsasv.ipynb`, chỉ đọc)
+
+Repo HF `hustep-lab/VSASV-Dataset`: gated, parquet ~69 GB, CC-BY-NC-4.0, bản phát hành thiếu so với bài báo. Chưa biết
+cấu trúc (có test chính thức không, cột nhãn / attack / người nói, sample rate) nên **chưa viết converter**; notebook này
+chỉ đọc footer + cột metadata + vài chục mẫu audio mỗi thư mục (`tools/inspect_vsasv.py`), không tải toàn bộ audio.
+
+1. huggingface.co: đồng ý điều khoản trên trang dataset, chờ duyệt. Tạo token **Read** → Kaggle secret `HF_TOKEN`
+   (bật cùng `GITHUB_TOKEN`). Token chỉ truyền vào biến môi trường của tiến trình con, không in, không ghi output.
+2. `REPO_REF` = hash commit có `tools/inspect_vsasv.py`. Accelerator None, Internet bật. Thử nhanh: `MAX_PARQUET = 5`.
+3. Save & Run All. Cell 3 in tóm tắt: schema, giá trị từng cột, crosstab (nhãn × attack, thư mục × nhãn...), số người nói
+   chung giữa các thư mục, sample rate / độ dài mẫu, ước lượng giờ audio và dung lượng `.npy`.
+4. Mang cả thư mục `vsasv_inspect/` về (`vsasv_inspect.json`, `meta_all.csv.gz`, ...). Ghi `revision_sha`: converter sẽ
+   ghim đúng bản HF này. Từ kết quả mới chốt (với B): cách chia test, cột người nói, attack, giới hạn dung lượng.
 
 ## 4. t-DCF
 
