@@ -6,7 +6,8 @@
 | `aasist_l.ipynb` | **GPU T4 ×2** | chấm pretrained, train 2 seed song song, resume, xuất file điểm |
 | `prepare_musan.ipynb` | None (CPU) | một lần, chỉ cho A1: MUSAN noise + music → kho `.npy` → tạo Dataset |
 | `build_opus_bank.ipynb` | None (CPU) | cho A1b: kho Opus làm sẵn từ tập train; 2 tập chấm Opus từ 2019 LA eval |
-| `inspect_vsasv.ipynb` | None (CPU) | VSASV bản HF 2024: khảo sát cấu trúc (chỉ đọc), chưa sinh protocol |
+| `inspect_vsasv.ipynb` | None (CPU) | VSASV bản HF 2024: khảo sát cấu trúc (chỉ đọc) → `meta_all.csv.gz` |
+| `prepare_vsasv.ipynb` | None (CPU) | VSASV bản HF 2024: protocol chung + `.npy` int16 trong tar (2 lần: `devtest`, `train`) |
 
 Cả hai cần **Internet: bật**. Chạy bằng **Save Version → Save & Run All (Commit)**. Không chạy tay từng cell,
 vì phiên tương tác bị ngắt khi đóng tab.
@@ -140,6 +141,25 @@ chỉ đọc footer + cột metadata + vài chục mẫu audio mỗi thư mục 
    chung giữa các thư mục, sample rate / độ dài mẫu, ước lượng giờ audio và dung lượng `.npy`.
 4. Mang cả thư mục `vsasv_inspect/` về (`vsasv_inspect.json`, `meta_all.csv.gz`, ...). Ghi `revision_sha`: converter sẽ
    ghim đúng bản HF này. Từ kết quả mới chốt (với B): cách chia test, cột người nói, attack, giới hạn dung lượng.
+
+## 3f. VSASV bản HF 2024 — bước 2: protocol + `.npy` (`prepare_vsasv.ipynb`)
+
+Quy ước: tài liệu quy ước, mục "[A] Quy ước cho VSASV bản HF 2024" (B duyệt 09/12/2026); revision HF ghim
+`92de668`. Secrets như bước 1 (`GITHUB_TOKEN`, `HF_TOKEN`), Accelerator None, Internet bật.
+
+1. (Nên) thêm output của `inspect_vsasv.ipynb` làm Input để có sẵn `meta_all.csv.gz`; không có thì Cell 2 tự đọc lại
+   metadata từ HF (không tải audio).
+2. Cell 2 chạy `protocols.convert_vsasv`: danh sách người nói phải giống hệt `protocols/vsasv_speakers.csv` đã commit và số câu
+   phải khớp bảng đã chốt, không thì dừng.
+3. Chạy **2 version** (giới hạn output 20 GB), mỗi version → **New Dataset**:
+   - `PART = "devtest"`: `vsasv_devtest.tar` (`dev/` 21.451 + `test/` 46.617 câu, ~13 GB);
+   - `PART = "train"`: `vsasv_train.tar` (`train/` pool 45.920 câu, ~9 GB).
+   Mỗi version tải lại ~69 GB parquet. Thử nhanh: `LIMIT_PARQUET = 3` (thiếu câu, không tạo dataset).
+4. Mang về: md5 protocol (Cell 2), md5 manifest (Cell 4) → `protocols/README.md`; `vsasv_<PART>_stats.json`: xem dòng
+   **AP** (nhiễu AP có còn sau khi làm tròn int16 không) trước khi train.
+5. Dùng: `tar -xf vsasv_<PART>.tar -C /tmp/vsasv` → `--audio_dir /tmp/vsasv/{train,dev,test} --ext .npy`; train bằng
+   `vsasv_trainpool.csv`, dev `vsasv_dev.csv`; chấm `vsasv_test.csv` (tên test `vsasvtest`), rồi lọc điểm theo
+   `vsasv_testmatched.csv` (tên `vsasvtestmatched`, không chạy model lại).
 
 ## 4. t-DCF
 

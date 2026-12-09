@@ -1,2 +1,3 @@
 # Danh sách chia MUSAN được kiểm tra bằng md5 -> giữ nguyên byte (LF), không để git đổi xuống dòng trên Windows.
 protocols/musan_split.csv -text
+protocols/vsasv_speakers.csv -text
