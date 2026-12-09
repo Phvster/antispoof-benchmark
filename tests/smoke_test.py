@@ -180,3 +180,48 @@ def test_log_has_timing_columns(setup, monkeypatch):
         assert float(row[c]) >= 0.0, c
     assert float(row["train_sec"]) + float(row["dev_sec"]) <= float(row["epoch_sec"]) + 1.0
     assert float(row["train_data_wait_sec"]) <= float(row["train_sec"]) + 1e-6
+
+
+# ---------------------------------------------------------------- VSASV: --epoch_size / --class_weights
+def test_epoch_subset_sampler():
+    from common.data import EpochSubsetSampler
+    labels = np.array([1] * 30 + [0] * 70)
+    s = EpochSubsetSampler(labels, 25, seed=0)
+    a = s.indices()
+    assert len(a) == len(s) == 25 and len(set(a.tolist())) == 25
+    assert int(labels[a].sum()) == 7  # floor(25 * 30 / 100) thật, còn lại giả
+    assert np.array_equal(a, EpochSubsetSampler(labels, 25, seed=0).indices())  # chỉ phụ thuộc (seed, epoch)
+    s.set_epoch(1)
+    assert not np.array_equal(a, s.indices())
+    assert not np.array_equal(a, EpochSubsetSampler(labels, 25, seed=1).indices())
+    with pytest.raises(ValueError):
+        EpochSubsetSampler(labels, 101, seed=0)
+
+
+def test_class_ratio_weights():
+    from common.data import class_ratio_weights
+    w = class_ratio_weights([1] * 2580 + [0] * 22800)  # 2019 LA train
+    assert abs(w[0] - 0.1017) < 1e-4 and abs(w[1] - 0.8983) < 1e-4
+    assert class_ratio_weights([1, 0, 0, 1]) == [0.5, 0.5]
+    with pytest.raises(ValueError):
+        class_ratio_weights([0, 0])
+
+
+def test_vsasv_sampling_resume_matches_continuous(setup, monkeypatch):
+    monkeypatch.setattr(train_mod, "MAX_EPOCHS", 2)
+    extra = ("--epoch_size", "8", "--class_weights", "train_ratio")
+    a, b = setup["tmp"] / "smp_continuous", setup["tmp"] / "smp_resumed"
+    assert run(setup, a, *extra)["state"] == "finished"
+    assert run(setup, b, *extra, "--max_minutes", "1e-6")["state"] == "paused"
+    assert run(setup, b, *extra)["state"] == "finished"
+    assert read_log(a / "log.csv") == read_log(b / "log.csv")
+    env = json.loads((b / "env.json").read_text(encoding="utf-8"))
+    assert env["steps_per_epoch"] == 2 and env["sampling"]["epoch_size"] == 8
+    assert env["CLASS_WEIGHTS"] == env["sampling"]["weights"] != [0.1, 0.9]
+    # resume với tuỳ chọn khác -> lỗi; run mặc định (2019 LA) không có mục sampling
+    with pytest.raises(ValueError, match="sampling"):
+        run(setup, b, "--epoch_size", "8")
+    c = setup["tmp"] / "smp_default"
+    run(setup, c)
+    env = json.loads((c / "env.json").read_text(encoding="utf-8"))
+    assert env["sampling"] is None and env["CLASS_WEIGHTS"] == [0.1, 0.9]

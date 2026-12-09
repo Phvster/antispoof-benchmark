@@ -17,6 +17,13 @@ Augment: `--aug A0` (mặc định, không augment), `--aug A1 --musan_dir <thư
 `--aug A1b --musan_dir ... --opus_bank_dir <kho Opus>` (common/augment.py). A1/A1b ghi cấu hình augment vào config (mục `augment`) -> config_used.yaml, env.json, checkpoint.
 Resume với augment khác last.pt là LỖI. Run A0 không có mục `augment` trong config (giữ nguyên như trước).
 
+VSASV (tài liệu quy ước, mục VSASV, B duyệt 09/12/2026) — hai tuỳ chọn, mặc định giữ nguyên hành vi 2019 LA:
+- `--epoch_size N`: mỗi epoch rút N mẫu từ pool train (common.data.EpochSubsetSampler, default_rng([seed, epoch]),
+  giữ tỉ lệ thật : giả). VSASV: N = 25.380 (= số câu train 2019 LA). Không đặt -> cả tập, xáo như cũ.
+- `--class_weights train_ratio`: trọng số CE theo tỉ lệ lớp của protocol train ([n_thật/N, n_giả/N]; VSASV pool
+  ≈ [0.5, 0.5]). Mặc định `fixed` = CLASS_WEIGHTS [0.1, 0.9] (2019 LA).
+Đặt một trong hai -> config có mục `sampling` (ghi vào config_used.yaml, env.json, checkpoint); resume khác -> LỖI.
+
 Ví dụ:
   python -m common.train --config models/aasist_l/config.yaml --seed 0 --out_dir runs/aasist_l_seed0 \
       --train_protocol protocols/asvspoof2019_la_train.csv --train_audio_dir <...>/train \
@@ -40,12 +47,13 @@ from torch.utils.data import DataLoader
 
 from common.audio import NB_SAMP
 from common.augment import AUG_NAMES, build_augment
-from common.data import AntiSpoofDataset, md5sum, worker_init_fn
+from common.data import AntiSpoofDataset, EpochSubsetSampler, class_ratio_weights, md5sum, worker_init_fn
 from common.metrics import eer_from_labels
 from common.utils import (atomic_torch_save, build_model, count_params, env_info, load_yaml,
                           save_yaml, set_seed, write_json)
 
 CLASS_WEIGHTS = [0.1, 0.9]  # [giả (0), thật (1)] — đã chốt, giống clovaai/aasist main.py
+WEIGHT_MODES = ("fixed", "train_ratio")  # train_ratio: VSASV (trọng số theo tỉ lệ lớp của tập train)
 MAX_EPOCHS = 100
 PATIENCE = 10
 SEEDS = (0, 1, 2)
@@ -88,8 +96,9 @@ def create_optimizer(params, ocfg: dict, total_steps: int):
 
 
 # ----------------------------------------------------------------------------- loops
-def make_criterion(device) -> nn.Module:
-    return nn.CrossEntropyLoss(weight=torch.tensor(CLASS_WEIGHTS, dtype=torch.float32, device=device))
+def make_criterion(device, weights=None) -> nn.Module:
+    w = CLASS_WEIGHTS if weights is None else weights
+    return nn.CrossEntropyLoss(weight=torch.tensor(w, dtype=torch.float32, device=device))
 
 
 class Progress:
@@ -215,6 +224,10 @@ def parse_args(argv=None):
     ap.add_argument("--aug", choices=AUG_NAMES, default="A0",
                     help="A0 = không augment; A1 = RawBoost 3 + MUSAN + Opus; A1b = A1 với Opus từ kho làm sẵn "
                          "(common/augment.py)")
+    ap.add_argument("--epoch_size", type=int, default=None,
+                    help="VSASV: số mẫu rút từ pool mỗi epoch (25380); không đặt = cả tập train")
+    ap.add_argument("--class_weights", choices=WEIGHT_MODES, default="fixed",
+                    help="fixed = [0.1, 0.9] (2019 LA); train_ratio = theo tỉ lệ lớp của protocol train (VSASV)")
     ap.add_argument("--musan_dir", default=None, help="A1/A1b: thư mục có musan_train.npy + musan_train_index.csv")
     ap.add_argument("--opus_bank_dir", default=None,
                     help="A1b: thư mục kho Opus (tools/build_opus_bank.py); nhiều thư mục cách nhau bằng dấu phẩy")
@@ -266,6 +279,9 @@ def main(argv=None) -> dict:
     elif "augment" in cfg:
         raise ValueError("config model không được có mục `augment`; chọn augment bằng --aug")
 
+    if "sampling" in cfg:
+        raise ValueError("config model không được có mục `sampling`; dùng --epoch_size / --class_weights")
+
     set_seed(args.seed)
     model = build_model(cfg["model"]).to(device)
     n_params = count_params(model)
@@ -276,7 +292,17 @@ def main(argv=None) -> dict:
     gen = torch.Generator()
     gen.manual_seed(args.seed)
     pin = device.type == "cuda"
-    train_loader = DataLoader(train_ds, batch_size=bs, shuffle=True, drop_last=True,
+    weights = CLASS_WEIGHTS if args.class_weights == "fixed" else class_ratio_weights(train_ds.labels)
+    sampler = None
+    if args.epoch_size is not None:
+        sampler = EpochSubsetSampler(train_ds.labels, args.epoch_size, args.seed)
+    if (sampler is None) != (args.class_weights == "fixed"):
+        warnings.warn("VSASV dùng CẢ --epoch_size 25380 và --class_weights train_ratio; đang chỉ đặt một cờ")
+    if sampler is not None or args.class_weights != "fixed":
+        cfg["sampling"] = {"epoch_size": args.epoch_size, "pool_size": len(train_ds),
+                           "class_weights": args.class_weights, "weights": [round(w, 6) for w in weights],
+                           "train_protocol_md5": md5sum(dcfg["train_protocol"])}
+    train_loader = DataLoader(train_ds, batch_size=bs, shuffle=sampler is None, sampler=sampler, drop_last=True,
                               num_workers=nw, pin_memory=pin, worker_init_fn=worker_init_fn,
                               generator=gen, persistent_workers=False)
     dev_loader = DataLoader(dev_ds, batch_size=bs, shuffle=False, drop_last=False,
@@ -284,7 +310,7 @@ def main(argv=None) -> dict:
 
     steps_per_epoch = len(train_loader) if limit is None else min(limit, len(train_loader))
     opt, sched = create_optimizer(model.parameters(), ocfg, MAX_EPOCHS * steps_per_epoch)
-    crit = make_criterion(device)
+    crit = make_criterion(device, weights)
 
     # ---- trạng thái mặc định / resume
     start_epoch, best_eer, best_epoch, bad_epochs = 0, math.inf, -1, 0
@@ -294,6 +320,10 @@ def main(argv=None) -> dict:
         ck = torch.load(p("last.pt"), map_location="cpu", weights_only=False)
         if ck["seed"] != args.seed:
             raise ValueError(f"last.pt có seed {ck['seed']} != --seed {args.seed}")
+        ck_smp = (ck.get("config") or {}).get("sampling")
+        if ck_smp != cfg.get("sampling"):
+            raise ValueError(f"sampling khác last.pt: {ck_smp} != {cfg.get('sampling')} "
+                             "(--epoch_size / --class_weights / protocol train); dùng out_dir khác")
         ck_aug = ((ck.get("config") or {}).get("augment") or {}).get("name", "A0")
         if ck_aug != args.aug:
             raise ValueError(f"last.pt train với augment {ck_aug} != --aug {args.aug}; "
@@ -322,10 +352,10 @@ def main(argv=None) -> dict:
     save_yaml(cfg, p("config_used.yaml"))
     write_json({**env_info(), "device": str(device), "seed": args.seed, "batch_size": bs,
                 "lr": ocfg["base_lr"], "optim": ocfg, "num_workers": nw, "n_params": n_params,
-                "NB_SAMP": NB_SAMP, "CLASS_WEIGHTS": CLASS_WEIGHTS, "MAX_EPOCHS": MAX_EPOCHS,
+                "NB_SAMP": NB_SAMP, "CLASS_WEIGHTS": weights, "MAX_EPOCHS": MAX_EPOCHS,
                 "PATIENCE": PATIENCE, "steps_per_epoch": steps_per_epoch,
                 "n_train": len(train_ds), "n_dev": len(dev_ds), "aug": args.aug,
-                "augment": cfg.get("augment")}, p("env.json"))
+                "augment": cfg.get("augment"), "sampling": cfg.get("sampling")}, p("env.json"))
     print(f"model={cfg['model'].get('name')} aug={args.aug} params={n_params} device={device} "
           f"train={len(train_ds)} dev={len(dev_ds)} bs={bs} steps/epoch={steps_per_epoch}")
 
@@ -352,6 +382,8 @@ def main(argv=None) -> dict:
                 return status("paused", epoch - 1)
         t0 = time.time()
         train_ds.set_epoch(epoch)
+        if sampler is not None:
+            sampler.set_epoch(epoch)
         lr = opt.param_groups[0]["lr"]
         tr_st, dev_st = {}, {}
         tr_loss = train_one_epoch(model, train_loader, opt, sched, crit, device, limit,
