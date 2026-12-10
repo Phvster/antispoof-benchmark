@@ -62,8 +62,12 @@ def cosine_annealing(step, total_steps, lr_max, lr_min):
     return lr_min + (lr_max - lr_min) * 0.5 * (1 + np.cos(step / total_steps * np.pi))
 
 
-def create_optimizer(params, ocfg: dict, total_steps: int):
-    """Adam + cosine theo step như clovaai/aasist utils.py (_get_optimizer/_get_scheduler)."""
+def create_optimizer(params, ocfg: dict, total_steps: int, steps_per_epoch: int | None = None):
+    """Adam/SGD + lịch lr (cập nhật mỗi step):
+    - "cosine": như clovaai/aasist utils.py (_get_optimizer/_get_scheduler);
+    - "step": lr x `gamma` sau mỗi `step_size_epochs` epoch (= torch StepLR gọi mỗi epoch, như
+      baseline LFCC-LCNN ASVspoof 2021) — cần steps_per_epoch;
+    - None/"none": lr cố định."""
     name = ocfg.get("optimizer", "adam")
     if name == "adam":
         opt = torch.optim.Adam(params, lr=ocfg["base_lr"], betas=tuple(ocfg.get("betas", (0.9, 0.999))),
@@ -80,6 +84,12 @@ def create_optimizer(params, ocfg: dict, total_steps: int):
         ratio = ocfg["lr_min"] / ocfg["base_lr"]
         sched = torch.optim.lr_scheduler.LambdaLR(
             opt, lr_lambda=lambda step: cosine_annealing(step, total_steps, 1, ratio))
+    elif sname == "step":
+        if not steps_per_epoch:
+            raise ValueError("scheduler 'step' cần steps_per_epoch")
+        every = int(ocfg["step_size_epochs"]) * int(steps_per_epoch)
+        gamma = float(ocfg["gamma"])
+        sched = torch.optim.lr_scheduler.LambdaLR(opt, lr_lambda=lambda step: gamma ** (step // every))
     elif sname in (None, "none"):
         sched = None
     else:
@@ -283,7 +293,7 @@ def main(argv=None) -> dict:
                             num_workers=nw, pin_memory=pin, persistent_workers=False)
 
     steps_per_epoch = len(train_loader) if limit is None else min(limit, len(train_loader))
-    opt, sched = create_optimizer(model.parameters(), ocfg, MAX_EPOCHS * steps_per_epoch)
+    opt, sched = create_optimizer(model.parameters(), ocfg, MAX_EPOCHS * steps_per_epoch, steps_per_epoch)
     crit = make_criterion(device)
 
     # ---- trạng thái mặc định / resume

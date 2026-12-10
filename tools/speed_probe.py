@@ -36,7 +36,7 @@ def measure(cfg, device, mode, batch, iters, warmup, train):
     y = torch.randint(0, 2, (batch,), device=device)
     if train:
         model.train()
-        opt, _ = create_optimizer(model.parameters(), cfg["optim"], 1000)
+        opt, _ = create_optimizer(model.parameters(), cfg["optim"], 1000, steps_per_epoch=100)  # chỉ đo tốc độ, lịch lr không dùng
         crit = torch.nn.CrossEntropyLoss(weight=torch.tensor(CLASS_WEIGHTS, device=device))
 
         def step():
