@@ -56,7 +56,8 @@ Bật lại khi đổi `load_audio`, `score_export`, `metrics` hoặc model.
 - Nếu bật `RUN_PRETRAINED_CHECK`: Cell 2 chấm pretrained AASIST-L ở **chế độ cửa sổ**, ghi
   `scores/window/aasist_l_la19_la19eval_A0_seedpretrained.txt`. Kỳ vọng EER ≈ 0,99%; nếu nằm ngoài khoảng [0,5; 1,5]% thì notebook dừng.
 - Cell 4 in tiến độ của từng seed mỗi 2 phút: số batch, mẫu/s, **% thời gian chờ dữ liệu**, thời gian còn lại.
-- Cell 4 train seed 0 và 1 song song (`CUDA_VISIBLE_DEVICES=0` và `1`) và ghi `last.pt`.
+- Cell 4/4b: **hàng đợi seed theo GPU** (`SEEDS = [0, 1, 2]`). Mỗi GPU (`CUDA_VISIBLE_DEVICES`) train một seed và ghi `last.pt`;
+  seed nào xong (early stop / finished) thì xuất điểm ngay trên GPU đó rồi nhận seed kế tiếp. Seed đã có đủ file điểm tự bỏ qua.
 - Cell 6 in số phút / epoch, tách thành train và dev, kèm thời gian chờ dữ liệu của mỗi phần, để tính quota và biết còn nghẽn ở đâu.
 
 **Version 2**: Add Input → Your Work → output của version 1. Cell 0: `PREV_RUN = "/kaggle/input/<output v1>"`.
@@ -79,12 +80,12 @@ Mang về các thứ sau rồi đưa cho `experiment-auditor`:
 
 - Phiên Save & Run All tối đa 12 giờ. Notebook tính giờ từ đầu phiên: train phải xong trước phút 660 (`TRAIN_DEADLINE`),
   tức là thời gian chép dữ liệu đã được trừ vào ngân sách `--max_minutes`.
-- Run xong mà phiên còn dưới 180 phút (`EXPORT_NEEDS`) thì Cell 5 không xuất điểm. Chạy thêm một version với `PREV_RUN`
-  là version đó: train tự bỏ qua, chỉ xuất điểm.
+- Seed xong mà phiên còn dưới `EXPORT_MINUTES` (45 phút trước mốc `SESSION_LIMIT` = 715) thì chưa xuất điểm; version sau
+  tự xuất (train tự bỏ qua). Không bắt đầu train một seed nếu còn dưới `MIN_START_MINUTES` (45 phút).
 - `--max_minutes` chỉ chặn việc **bắt đầu** epoch mới. Epoch đang chạy dở sẽ chạy hết, nên đừng tăng quá 660.
-- Resume như version 2 ở trên. Lặp lại tới khi `run_status.json` là `finished` hoặc `early_stopped`. Sau đó chạy seed 2
-  bằng `SEEDS = [2]`.
-- Cell 5 xuất file điểm dev/eval (chế độ cửa sổ, thêm chế độ cả file nếu `EXPORT_FULL`) từ `best.pt` của run đã xong.
+- Resume như version 2 ở trên, **giữ `SEEDS = [0, 1, 2]` ở mọi version**. Lặp lại tới khi Cell 5 báo cả 3 seed "XONG".
+- File điểm dev/eval (chế độ cửa sổ, thêm chế độ cả file nếu `EXPORT_FULL`) xuất từ `best.pt` ngay khi seed xong; Cell 5
+  tóm tắt seed nào đã xong / còn thiếu điểm.
 
 Crop train dùng `default_rng([seed, epoch, idx])`, nên kết quả không phụ thuộc `num_workers` hay việc resume.
 
