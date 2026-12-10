@@ -1,0 +1,24 @@
+# LFCC-LCNN — baseline ASVspoof 2021 LA (asvspoof-challenge/2021, LA/Baseline-LFCC-LCNN,
+# commit 9b33f5eca887bd3bf629e3fb79428cd9bb7ac972). Kiến trúc cố định trong model.py (không có tham số).
+# Hyperparam train copy từ project/baseline_LA/00_train.sh + core_scripts (op_manager, lr_scheduler):
+#   --batch-size 64 --lr 0.0003 --lr-decay-factor 0.5 --lr-scheduler-type 1 (StepLR, step_size 10 epoch),
+#   optimizer Adam (betas mặc định), không --l2-penalty (weight decay 0), không clip grad.
+# Quy ước chung (CE [0.1, 0.9], 100 epoch, patience 10, chọn theo dev EER, input 64.600 mẫu) là hằng số
+# trong common/train.py, KHÔNG đặt ở đây. Đường dẫn dữ liệu truyền qua CLI.
+model:
+  name: lfcc_lcnn
+  class: models.lfcc_lcnn.model:LFCCLCNN
+
+train:
+  batch_size: 64
+  num_workers: 2
+
+optim:
+  optimizer: adam
+  base_lr: 3.0e-4
+  betas: [0.9, 0.999]
+  weight_decay: 0.0
+  amsgrad: false
+  scheduler: step           # lr x gamma sau mỗi step_size_epochs epoch (StepLR gốc)
+  step_size_epochs: 10
+  gamma: 0.5

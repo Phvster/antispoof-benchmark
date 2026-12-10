@@ -64,6 +64,12 @@ Nếu file này khác tài liệu đó → tài liệu thắng; cập nhật l�
   - So A1b với A1 trên tập chấm có nhiễu + Opus (không chỉ dev sạch). Lần chạy thử RawNet2 A1 (9 epoch, paused)
     giữ nguyên làm mốc, không resume bằng A1b.
 - Ghi: phiên bản PyTorch, GPU, batch size, lr, thời gian train.
+- Optimizer / lịch lr / batch: theo công thức gốc của từng model, đặt trong `models/<tên>/config.yaml`.
+  LFCC-LCNN (A, 10/12/2026 — **cần cập nhật vào tài liệu**): port baseline ASVspoof 2021 LA (commit `9b33f5e`), kiến trúc
+  nguyên văn; mạng ra 1 số z → `logits = [0, z]`, điểm = z (cao = thật), nên CE `[0.1, 0.9]` = BCE có trọng số. Adam lr 3e-4,
+  batch 64, lr x0,5 mỗi 10 epoch (scheduler `step` trong `common/train.py`), như `00_train.sh`. Khác công thức gốc do quy ước
+  chung: input 64.600 mẫu, CE có trọng số, chọn theo dev EER + patience 10 (gốc: dev loss, 50), dev ở `eval()`, train từ đầu
+  (gốc fine-tune từ checkpoint 2019).
 
 ## Đánh giá
 - File điểm: `scores/<mode>/<model>_<train>_<test>_<aug>_seed<k>.txt` với `<mode>` = `window` | `full` (đã chốt), mỗi dòng `file_id score`. Checkpoint pretrained của tác giả: `seed = pretrained`.
