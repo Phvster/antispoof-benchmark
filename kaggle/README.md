@@ -1,9 +1,9 @@
-# kaggle/ — chạy AASIST-L trên Kaggle
+# kaggle/ — chạy AASIST-L, LFCC-LCNN trên Kaggle
 
 | Notebook | Accelerator | Việc |
 |---|---|---|
 | `prepare_npy.ipynb` | None (CPU) | một lần: protocol chung + giải mã FLAC → `.npy` → tạo Dataset |
-| `aasist_l.ipynb` | **GPU T4 ×2** | chấm pretrained, train 2 seed song song, resume, xuất file điểm |
+| `aasist_l.ipynb` | **GPU T4 ×2** | hàng đợi (model, seed) cho AASIST-L + LFCC-LCNN: chấm pretrained, train 2 việc song song, resume, xuất file điểm |
 | `prepare_musan.ipynb` | None (CPU) | một lần, chỉ cho A1: MUSAN noise + music → kho `.npy` → tạo Dataset |
 | `build_opus_bank.ipynb` | None (CPU) | cho A1b: kho Opus làm sẵn từ tập train; 2 tập chấm Opus từ 2019 LA eval |
 
@@ -49,15 +49,21 @@ Cờ này không đổi `MAX_EPOCHS`, nên lịch learning rate và kết quả 
 `/tmp/la_npy` bằng 64 luồng, rồi in số file/s và dung lượng ổ. Dữ liệu giống hệt từng bit nên kết quả không đổi. Tập `eval/`
 chỉ được chép khi cần (chấm pretrained hoặc xuất điểm).
 
-**Chấm pretrained (`RUN_PRETRAINED_CHECK`) mặc định tắt**, vì đã kiểm chứng: EER = **0,992%** (commit `ca4c91d`).
-Bật lại khi đổi `load_audio`, `score_export`, `metrics` hoặc model.
+**Chấm pretrained (`RUN_PRETRAINED_CHECK`, danh sách model).** AASIST-L đã kiểm chứng: EER = **0,992%** (commit `ca4c91d`),
+chỉ thêm lại `"aasist_l"` khi đổi `load_audio`, `score_export`, `metrics` hoặc model. Mặc định `["lfcc_lcnn"]` cho lần chạy
+đầu có LFCC-LCNN: Cell 2 tải `pre_trained_LA_LFCC-LCNN.zip` (asvspoof.org, kiểm md5), chấm 2019 LA eval ở chế độ **cửa sổ**
+và **cả file** (bản gốc chấm cả câu). Chưa có số công bố trên 2019 LA eval cho checkpoint này, nên notebook chỉ dừng khi EER
+cửa sổ > 15% (lỗi thô: đảo dấu/nhãn); hai số EER đo được ghi lại làm mốc. Xong thì đặt `RUN_PRETRAINED_CHECK = []`.
 
 **Version 1** (Cell 0: `NPY_DATASET`, `PREV_RUN = None`):
-- Nếu bật `RUN_PRETRAINED_CHECK`: Cell 2 chấm pretrained AASIST-L ở **chế độ cửa sổ**, ghi
+- Nếu `RUN_PRETRAINED_CHECK` có `"aasist_l"`: Cell 2 chấm pretrained AASIST-L ở **chế độ cửa sổ**, ghi
   `scores/window/aasist_l_la19_la19eval_A0_seedpretrained.txt`. Kỳ vọng EER ≈ 0,99%; nếu nằm ngoài khoảng [0,5; 1,5]% thì notebook dừng.
+  Có `"lfcc_lcnn"`: ghi `scores/{window,full}/lfcc_lcnn_la19_la19eval_A0_seedpretrained.txt` (xem trên).
 - Cell 4 in tiến độ của từng seed mỗi 2 phút: số batch, mẫu/s, **% thời gian chờ dữ liệu**, thời gian còn lại.
-- Cell 4/4b: **hàng đợi seed theo GPU** (`SEEDS = [0, 1, 2]`). Mỗi GPU (`CUDA_VISIBLE_DEVICES`) train một seed và ghi `last.pt`;
-  seed nào xong (early stop / finished) thì xuất điểm ngay trên GPU đó rồi nhận seed kế tiếp. Seed đã có đủ file điểm tự bỏ qua.
+- Cell 4/4b: **hàng đợi (model, seed) theo GPU** (`JOBS`, mặc định AASIST-L 0, 1, 2 rồi LFCC-LCNN 0, 1, 2). Mỗi GPU
+  (`CUDA_VISIBLE_DEVICES`) train một việc và ghi `last.pt` vào `runs/<model>[_<AUG>]_seed<k>`; việc nào xong (early stop /
+  finished) thì xuất điểm ngay trên GPU đó rồi nhận việc kế tiếp. Việc đã có đủ file điểm tự bỏ qua. Mỗi việc là một tiến trình
+  `common.train` riêng với `models/<model>/config.yaml`, nên chạy chung hàng đợi không đổi kết quả của từng model.
 - Cell 6 in số phút / epoch, tách thành train và dev, kèm thời gian chờ dữ liệu của mỗi phần, để tính quota và biết còn nghẽn ở đâu.
 
 **Version 2**: Add Input → Your Work → output của version 1. Cell 0: `PREV_RUN = "/kaggle/input/<output v1>"`.
@@ -81,9 +87,11 @@ Mang về các thứ sau rồi đưa cho `experiment-auditor`:
 - Phiên Save & Run All tối đa 12 giờ. Notebook tính giờ từ đầu phiên: train phải xong trước phút 660 (`TRAIN_DEADLINE`),
   tức là thời gian chép dữ liệu đã được trừ vào ngân sách `--max_minutes`.
 - Seed xong mà phiên còn dưới `EXPORT_MINUTES` (45 phút trước mốc `SESSION_LIMIT` = 715) thì chưa xuất điểm; version sau
-  tự xuất (train tự bỏ qua). Không bắt đầu train một seed nếu còn dưới `MIN_START_MINUTES` (45 phút).
+  tự xuất (train tự bỏ qua). Không bắt đầu train một việc nếu còn dưới `MIN_START_MINUTES` của model đó
+  (AASIST-L 45 phút; LFCC-LCNN 20 phút — chỉnh lại theo số phút/epoch thật ở Cell 6). `EXPORT_MINUTES` cũng theo model.
 - `--max_minutes` chỉ chặn việc **bắt đầu** epoch mới. Epoch đang chạy dở sẽ chạy hết, nên đừng tăng quá 660.
-- Resume như version 2 ở trên, **giữ `SEEDS = [0, 1, 2]` ở mọi version**. Lặp lại tới khi Cell 5 báo cả 3 seed "XONG".
+- Resume như version 2 ở trên, **giữ nguyên `JOBS` ở mọi version**. Lặp lại tới khi Cell 5 báo mọi việc "XONG".
+  Thêm model mới vào hàng đợi giữa chừng được: việc chưa có `last.pt` trong `PREV_RUN` thì train từ đầu.
 - File điểm dev/eval (chế độ cửa sổ, thêm chế độ cả file nếu `EXPORT_FULL`) xuất từ `best.pt` ngay khi seed xong; Cell 5
   tóm tắt seed nào đã xong / còn thiếu điểm.
 
