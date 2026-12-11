@@ -60,8 +60,9 @@ cửa sổ > 15% (lỗi thô: đảo dấu/nhãn); hai số EER đo được ghi
   `scores/window/aasist_l_la19_la19eval_A0_seedpretrained.txt`. Kỳ vọng EER ≈ 0,99%; nếu nằm ngoài khoảng [0,5; 1,5]% thì notebook dừng.
   Có `"lfcc_lcnn"`: ghi `scores/{window,full}/lfcc_lcnn_la19_la19eval_A0_seedpretrained.txt` (xem trên).
 - Cell 4 in tiến độ của từng seed mỗi 2 phút: số batch, mẫu/s, **% thời gian chờ dữ liệu**, thời gian còn lại.
-- Cell 4/4b: **hàng đợi (model, seed) theo GPU** (`JOBS`, mặc định AASIST-L 0, 1, 2 rồi LFCC-LCNN 0, 1, 2). Mỗi GPU
-  (`CUDA_VISIBLE_DEVICES`) train một việc và ghi `last.pt` vào `runs/<model>[_<AUG>]_seed<k>`; việc nào xong (early stop /
+- Cell 4/4b: **hàng đợi (model, seed, augment) theo GPU** (`JOBS`, vd `("lfcc_lcnn", 0, "A1b")`). Mỗi GPU
+  (`CUDA_VISIBLE_DEVICES`) train một việc và ghi `last.pt` vào `runs/<model>_seed<k>` (A0) hoặc `runs/<model>_<aug>_seed<k>`;
+  có việc A1/A1b thì phải đặt `MUSAN_DATASET` (và `OPUS_BANK_DATASET` cho A1b) — các việc A0 trong cùng phiên không bị ảnh hưởng; việc nào xong (early stop /
   finished) thì xuất điểm ngay trên GPU đó rồi nhận việc kế tiếp. Việc đã có đủ file điểm tự bỏ qua. Mỗi việc là một tiến trình
   `common.train` riêng với `models/<model>/config.yaml`, nên chạy chung hàng đợi không đổi kết quả của từng model.
 - Cell 6 in số phút / epoch, tách thành train và dev, kèm thời gian chờ dữ liệu của mỗi phần, để tính quota và biết còn nghẽn ở đâu.
@@ -107,8 +108,10 @@ thư mục `runs/<model>_A1_seed<k>`, file điểm `..._A1_seed<k>.txt`. Run A0 
    Lần đầu: tải `musan_split.csv` về, commit vào `protocols/` + ghi md5 vào `protocols/README.md` (PR), để B dùng đúng cách chia.
 2. **Notebook train** (`rawnet2.ipynb` / `aasist_l.ipynb`), Cell 0:
    - `REPO_REF` = commit có `common/augment.py`;
-   - `AUG = "A1"`, `MUSAN_DATASET = "/kaggle/input/datasets/<user>/<musan-npy>"`;
-   - `PREV_RUN = None` cho phiên đầu (A1 không resume từ checkpoint A0; `common.train` báo lỗi nếu trộn).
+   - `AUG = "A1"` (`rawnet2.ipynb`) hoặc thêm việc `(model, seed, "A1")` vào `JOBS` (`aasist_l.ipynb`),
+     `MUSAN_DATASET = "/kaggle/input/datasets/<user>/<musan-npy>"`;
+   - run A1 nằm ở thư mục riêng `runs/<model>_A1_seed<k>`, train từ đầu (không resume từ checkpoint A0; `common.train` báo lỗi
+     nếu trộn). Trong `aasist_l.ipynb` các việc A0 và A1/A1b chạy chung một phiên, cùng `PREV_RUN`.
 3. Notebook chép `musan_train.npy` sang `/tmp/musan_npy` và (khi `RUN_AUG_SPEED`) chạy `tools.aug_speed` trên 200 mẫu train:
    in bitrate Opus đo được và **ms/mẫu trên 1 nhân CPU**. Mang số này về cùng `log.csv`.
 
@@ -127,7 +130,7 @@ tham số A1; nhánh có Opus (p = 0,5) lấy 1 trong K = 8 biến thể làm s�
 1. **Kho** (`build_opus_bank.ipynb`, CPU, không tốn quota GPU): `MUSAN_DATASET`, `VARIANTS = "0-7"`, `RUN_BANK = True`.
    ~200k lần chạy chuỗi trên 4 vCPU, ước tính vài giờ (in ms/file từng phần). Chưa xong trong một phiên: version sau gắn output
    version trước, đặt `PREV_BANK`. Xong → output `opus_bank/` → **New Dataset**. Cell 4 in ms/mẫu A0 / A1 / A1b trên CPU Kaggle.
-2. **Notebook train**: `AUG = "A1b"`, `MUSAN_DATASET` như A1, `OPUS_BANK_DATASET = "/kaggle/input/datasets/<user>/<opus-bank>"`.
+2. **Notebook train**: `AUG = "A1b"` (`rawnet2.ipynb`) hoặc việc `(model, seed, "A1b")` trong `JOBS` (`aasist_l.ipynb`), `MUSAN_DATASET` như A1, `OPUS_BANK_DATASET = "/kaggle/input/datasets/<user>/<opus-bank>"`.
    Run riêng `runs/<model>_A1b_seed<k>`, file điểm `..._A1b_seed<k>.txt`. Không resume từ run A1 (`common.train` báo lỗi).
 3. **Thêm biến thể** (vd K = 16): `VARIANTS = "8-15"` → dataset mới; sửa `AUG_CONFIGS["A1b"]["bank"]["K"]` (đổi quy ước →
    báo B); notebook train: `OPUS_BANK_DATASET = "<kho 0-7>,<kho 8-15>"`.
