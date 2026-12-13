@@ -139,8 +139,9 @@ tham số A1; nhánh có Opus (p = 0,5) lấy 1 trong K = 8 biến thể làm s�
    với `--audio_dir <tập>/flac --ext .flac --test_name la19evalopus16`. Ghi md5 `manifest.csv` vào `protocols/README.md`.
    Output mỗi tập → **New Dataset** riêng.
 5. **Chấm tập Opus trong `aasist_l.ipynb`**: đặt `EXTRA_TESTS = {"la19evalopus16": "<dataset>", "la19evalnoiseopus16": "<dataset>"}`
-   (thư mục chứa `flac/` + `manifest.csv` + `config.json`, lồng 1–2 cấp cũng được). Cell 1 kiểm tra tập sinh từ đúng
-   protocol eval, đủ 71.237 file, in md5 `manifest.csv`. Hàng đợi chấm `best.pt` của **mọi việc đã xong** (cửa sổ) chỉ khi
+   (dataset do bước 4 tạo; lồng thư mục cấp nào cũng được). Cell 1 duyệt cả dataset, kiểm tra tập sinh từ đúng
+   protocol eval và **có đủ từng file** `<file_id>.flac` (thiếu thì in cấu trúc thư mục + vd file thiếu rồi dừng ngay), in md5
+   `manifest.csv`. Lỗi khi chép/chấm tập phụ chỉ ghi cảnh báo, không dừng việc train. Hàng đợi chấm `best.pt` của **mọi việc đã xong** (cửa sổ) chỉ khi
    hàng đợi train đã hết → GPU rảnh làm, việc train không chậm. Mỗi tập chép sang ổ local một lần (~10 phút). AASIST-L ~21
    phút/tập/seed, LFCC-LCNN ~3 phút. File điểm `<model>_la19_<tập>_<aug>_seed<k>.txt`; đã có thì bỏ qua, thiếu giờ thì
    version sau chấm tiếp.
