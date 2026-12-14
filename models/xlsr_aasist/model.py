@@ -56,13 +56,14 @@ class HFSSLFrontEnd(nn.Module):
     """[port] Thay SSLModel (fairseq) bằng transformers.Wav2Vec2Model. Cùng giao diện:
     .out_dim, .extract_feat(wave[B,T]) -> [B, frames, out_dim]."""
 
-    def __init__(self, ssl_config=None, ssl_weights=None, ssl_overrides=None):
+    def __init__(self, ssl_config=None, ssl_weights=None, ssl_overrides=None, ssl_revision=None):
         super().__init__()
         from transformers import Wav2Vec2Config, Wav2Vec2Model
         overrides = dict(NO_SPEC_AUGMENT)
         overrides.update(ssl_overrides or {})
         if ssl_weights:  # tải trọng số Meta (dùng khi TRAIN từ XLS-R gốc)
-            self.model = Wav2Vec2Model.from_pretrained(ssl_weights, **overrides)
+            # ssl_revision: ghim commit HF để tái lập (None = bản mới nhất trên HF)
+            self.model = Wav2Vec2Model.from_pretrained(ssl_weights, revision=ssl_revision, **overrides)
         else:            # chỉ kiến trúc, trọng số ngẫu nhiên (sẽ bị load_pretrained ghi đè)
             cfg = dict(XLSR_300M_CONFIG if ssl_config is None else ssl_config)
             cfg.update(overrides)
@@ -682,13 +683,15 @@ class XLSRAASIST(nn.Module):
                  tác giả bằng load_pretrained, không cần tải 1,2 GB).
     ssl_config:  kiến trúc HF (dict) khi ssl_weights=None; None = XLS-R 300M. Test dùng bản tí hon.
     ssl_overrides: ghi đè config HF (dropout, layerdrop...). SpecAugment luôn tắt trừ khi ghi đè.
+    ssl_revision: commit HF của ssl_weights (ghim để tái lập); None = bản mới nhất.
     """
 
     SSL_PREFIX = "ssl_model.model."
 
-    def __init__(self, ssl_weights=None, ssl_config=None, ssl_overrides=None):
+    def __init__(self, ssl_weights=None, ssl_config=None, ssl_overrides=None, ssl_revision=None):
         super().__init__()
-        front = HFSSLFrontEnd(ssl_config=ssl_config, ssl_weights=ssl_weights, ssl_overrides=ssl_overrides)
+        front = HFSSLFrontEnd(ssl_config=ssl_config, ssl_weights=ssl_weights, ssl_overrides=ssl_overrides,
+                              ssl_revision=ssl_revision)
         self.model = Model(front)
 
     def logits(self, x: Tensor) -> Tensor:
