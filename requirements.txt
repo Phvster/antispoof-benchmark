@@ -1,7 +1,7 @@
 # torch KHÔNG nằm ở đây: Kaggle đã có sẵn torch GPU; local cài bản CPU theo README.
 numpy
 scipy
-soundfile
+soundfile>=0.13   # OGG/Opus trong bộ nhớ cho augment A1 (libsndfile >= 1.1)
 pandas
 pyyaml
 pytest

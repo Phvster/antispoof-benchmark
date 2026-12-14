@@ -4,6 +4,8 @@
 |---|---|---|
 | `prepare_npy.ipynb` | None (CPU) | một lần: protocol chung + giải mã FLAC → `.npy` → tạo Dataset |
 | `aasist_l.ipynb` | **GPU T4 ×2** | chấm pretrained, train 2 seed song song, resume, xuất file điểm |
+| `prepare_musan.ipynb` | None (CPU) | một lần, chỉ cho A1: MUSAN noise + music → kho `.npy` → tạo Dataset |
+| `build_opus_bank.ipynb` | None (CPU) | cho A1b: kho Opus làm sẵn từ tập train; 2 tập chấm Opus từ 2019 LA eval |
 
 Cả hai cần **Internet: bật**. Chạy bằng **Save Version → Save & Run All (Commit)**. Không chạy tay từng cell,
 vì phiên tương tác bị ngắt khi đóng tab.
@@ -86,6 +88,44 @@ Mang về các thứ sau rồi đưa cho `experiment-auditor`:
 
 Crop train dùng `default_rng([seed, epoch, idx])`, nên kết quả không phụ thuộc `num_workers` hay việc resume.
 
+## 3b. Augment A1 (RawBoost 3 + MUSAN + Opus)
+
+Cấu hình đã chốt với B nằm trong `common/augment.py` (`AUG_CONFIGS["A1"]`) và `CONVENTIONS.md`. A1 là **run riêng, train từ đầu**:
+thư mục `runs/<model>_A1_seed<k>`, file điểm `..._A1_seed<k>.txt`. Run A0 giữ tên cũ nên resume A0 không bị ảnh hưởng.
+
+1. **Một lần: kho MUSAN** (`prepare_musan.ipynb`, CPU, Internet bật). Đặt `MUSAN_SRC` (dataset MUSAN có sẵn) hoặc `None` để tải
+   từ OpenSLR (~11 GB). Output `musan_npy/` (~5–6 GB) → **New Dataset**.
+   Lần đầu: tải `musan_split.csv` về, commit vào `protocols/` + ghi md5 vào `protocols/README.md` (PR), để B dùng đúng cách chia.
+2. **Notebook train** (`rawnet2.ipynb` / `aasist_l.ipynb`), Cell 0:
+   - `REPO_REF` = commit có `common/augment.py`;
+   - `AUG = "A1"`, `MUSAN_DATASET = "/kaggle/input/datasets/<user>/<musan-npy>"`;
+   - `PREV_RUN = None` cho phiên đầu (A1 không resume từ checkpoint A0; `common.train` báo lỗi nếu trộn).
+3. Notebook chép `musan_train.npy` sang `/tmp/musan_npy` và (khi `RUN_AUG_SPEED`) chạy `tools.aug_speed` trên 200 mẫu train:
+   in bitrate Opus đo được và **ms/mẫu trên 1 nhân CPU**. Mang số này về cùng `log.csv`.
+
+**Tốc độ (đo trên laptop, 100 đoạn dev 2019 LA thật, 1 nhân):** RawBoost 4,2 ms; MUSAN 0,5 ms; **Opus 42 ms**; cả chuỗi A1 trung bình
+~24 ms/mẫu. Bitrate Opus đo được (gồm vỏ OGG): 8 → 9,5; 16 → 16,9; 24 → 23,7; 32 → 31,0 kbps.
+- **AASIST-L** (~17 mẫu/s/GPU) cần ~0,4 nhân cho augment → gần như không chậm hơn A0.
+- **RawNet2** (~165 mẫu/s/GPU) cần ~4 nhân cho augment, mà 2 seed chia 4 nhân → dự kiến **nghẽn CPU**, train mỗi epoch chậm
+  khoảng 2 lần (cột `train_data_wait_sec` trong `log.csv` sẽ cho số thật). Vẫn vừa một phiên 12 giờ cho mỗi cặp seed.
+  Chạy 1 seed/phiên không giúp: tổng CPU vẫn là 4 nhân.
+
+## 3c. Augment A1b (A1 với Opus từ kho làm sẵn) + tập chấm Opus
+
+Lý do: trên CPU Kaggle Opus ~170 ms/mẫu → RawNet2 A1 47 phút/epoch, GPU chờ dữ liệu 92 %. A1b giữ thứ tự nhiễu → Opus và mọi
+tham số A1; nhánh có Opus (p = 0,5) lấy 1 trong K = 8 biến thể làm sẵn (giải nén ~3 ms). Khác A1 ở 4 điểm: xem `CONVENTIONS.md`.
+
+1. **Kho** (`build_opus_bank.ipynb`, CPU, không tốn quota GPU): `MUSAN_DATASET`, `VARIANTS = "0-7"`, `RUN_BANK = True`.
+   ~200k lần chạy chuỗi trên 4 vCPU, ước tính vài giờ (in ms/file từng phần). Chưa xong trong một phiên: version sau gắn output
+   version trước, đặt `PREV_BANK`. Xong → output `opus_bank/` → **New Dataset**. Cell 4 in ms/mẫu A0 / A1 / A1b trên CPU Kaggle.
+2. **Notebook train**: `AUG = "A1b"`, `MUSAN_DATASET` như A1, `OPUS_BANK_DATASET = "/kaggle/input/datasets/<user>/<opus-bank>"`.
+   Run riêng `runs/<model>_A1b_seed<k>`, file điểm `..._A1b_seed<k>.txt`. Không resume từ run A1 (`common.train` báo lỗi).
+3. **Thêm biến thể** (vd K = 16): `VARIANTS = "8-15"` → dataset mới; sửa `AUG_CONFIGS["A1b"]["bank"]["K"]` (đổi quy ước →
+   báo B); notebook train: `OPUS_BANK_DATASET = "<kho 0-7>,<kho 8-15>"`.
+4. **Tập chấm Opus** (`RUN_EVAL_SETS = True`, nên `RUN_BANK = False`, version riêng): `la19evalopus16` (chỉ Opus) và
+   `la19evalnoiseopus16` (MUSAN heldout SNR 5–20 dB → Opus), FLAC 16-bit, cùng protocol eval → chấm bằng `common.score_export`
+   với `--audio_dir <tập>/flac --ext .flac --test_name la19evalopus16`. Ghi md5 `manifest.csv` vào `protocols/README.md`.
+
 ## 4. t-DCF
 
 min t-DCF (2019 LA) cần file điểm ASV của BTC **`ASVspoof2019.LA.asv.eval.gi.trl.scores.txt`**.
@@ -97,3 +137,28 @@ min t-DCF (2019 LA) cần file điểm ASV của BTC **`ASVspoof2019.LA.asv.eval
 - Mang `runs/aasist_l_seed*/` (gồm `log.csv`, `env.json`, `config_used.yaml`, `run_status.json`) và `scores/` về.
   Gọi `experiment-auditor` trước khi điền bảng kết quả.
 - Không commit `*.pt`, `*.pth`, `*.npy` (đã có trong `.gitignore`).
+
+## 6. Gộp 3 seed thành một dòng bảng kết quả (`eval/summarize.py`)
+
+Khi đã có đủ file điểm dev + eval của seed 0, 1, 2 (seed 2 thường ở version khác: gom tất cả vào cùng
+một thư mục `scores/window/`), chạy (local hoặc thêm một cell trên Kaggle):
+
+```
+python -m eval.summarize --scores_dir scores --mode window \
+    --model rawnet2 --train la19 --test la19eval --dev_test la19dev --aug A0 \
+    --protocol <NPY_DATASET>/protocols/asvspoof2019_la_eval.csv \
+    --dev_protocol <NPY_DATASET>/protocols/asvspoof2019_la_dev.csv \
+    --asv_scores <NPY_DATASET>/asv_scores/ASVspoof2019.LA.asv.eval.gi.trl.scores.txt \
+    --out_json results/rawnet2_la19_la19eval_A0_window.json
+```
+
+- Mỗi seed được chấm bằng nguyên `eval.score.score()`; script chỉ gộp: mean ± std (**std mẫu, ddof = 1**),
+  EER theo attack, tỉ lệ báo nhầm giọng thật / lọt giọng giả tại ngưỡng dev, md5 protocol + từng file điểm.
+- **Seed tốt nhất chọn theo dev EER chế độ cửa sổ**, không theo eval. Khi chấm `--mode full` vẫn cần file
+  dev trong `scores/window/` để chọn seed.
+- 2019 LA bắt buộc `--asv_scores` (thiếu là lỗi, vì min t-DCF là metric bắt buộc). Tập khác (In-the-Wild, VSASV)
+  không có t-DCF.
+- In thêm bảng phụ **EER theo từng attack** (mean ± std), cũng là metric bắt buộc; đủ số liệu nằm trong `--out_json`.
+- Thiếu file của seed nào là lỗi. Muốn xem kết quả tạm khi chưa đủ seed: `--seeds 0 1` (dòng bảng ghi `n=2`).
+- Cuối output là header + **một dòng markdown** dán thẳng vào bảng kết quả. Người kia chạy lại đúng lệnh này để chấm chéo.
+- Chế độ cả file: đổi `--mode full` (cần file trong `scores/full/`).

@@ -16,3 +16,33 @@ md5 file BTC gốc: xem output Cell 2 của `prepare_npy.ipynb` (dòng `md5 src`
 | asvspoof2019_la_train.csv | 25.380 | _chưa có_ | `4eddfbde03e33018b0f74462067ee068` |
 | asvspoof2019_la_dev.csv | 24.844 | _chưa có_ | `69a90a703b6cfe506a67cb727af9d10b` |
 | asvspoof2019_la_eval.csv | 71.237 | _chưa có_ | `ffd9f515d2f44031672d73cf0e637286` |
+
+## MUSAN (augment A1)
+
+`musan_split.csv` (`rel_path,category,split,n_samples`): danh sách file MUSAN noise + music và phần của từng file
+(`train` 80 % / `heldout` 20 %, chia theo md5 của `rel_path`). Sinh bằng `kaggle/prepare_musan.ipynb`
+(`tools/prepare_musan.py`), rồi commit vào đây để A và B dùng đúng một cách chia. Phần `heldout` không bao giờ dùng để train.
+
+Sinh trên Kaggle bằng `prepare_musan.ipynb` (commit `082183d`), nguồn MUSAN gốc đầy đủ (Kaggle Dataset "musan noise",
+có đủ `music/`, `noise/`, `speech/`; speech bị bỏ). File lưu nguyên dạng LF (`.gitattributes`: `-text`) để md5 không đổi.
+
+| File | Số dòng (không kể header) | md5 |
+|---|---|---|
+| musan_split.csv | 1.590 | `f7e626f1392c971faad7da7c87441d31` |
+
+| Loại | train | heldout | Tổng |
+|---|---|---|---|
+| noise | 745 file, 4,92 giờ | 185 file, 1,31 giờ | 930 file |
+| music | 517 file, 33,58 giờ | 143 file, 9,03 giờ | 660 file |
+
+Tỉ lệ heldout thực tế 20,6 % số file (chia theo hash nên không đúng tuyệt đối 20 %).
+
+## Tập chấm Opus (từ 2019 LA eval)
+
+Sinh bằng `kaggle/build_opus_bank.ipynb` (`tools/make_opus_eval.py`). md5 là của `manifest.csv` (mỗi dòng có md5 mẫu int16
+của từng file), nên không phụ thuộc cách nén FLAC.
+
+| Tên test | Điều kiện | Số file | md5 manifest.csv |
+|---|---|---|---|
+| la19evalopus16 | Opus 16 kbps | 71.237 | _chưa có_ |
+| la19evalnoiseopus16 | MUSAN heldout SNR 5–20 dB → Opus 16 kbps | 71.237 | _chưa có_ |
