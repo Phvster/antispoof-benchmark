@@ -4,7 +4,7 @@ Nguồn chính thức: https://claude.ai/artifact/WLWq2e6Ymw3TL58PBT445X
 Nếu file này khác tài liệu đó → tài liệu thắng; cập nhật lại file này.
 
 ## Còn chờ duyệt trong tài liệu
-- T3: chi tiết fine-tune (A đề xuất 17/12/2026, đã code ở `a/vsasv-train`, **cần B đồng ý + cập nhật vào tài liệu**) — xem mục VSASV.
+- (không còn mục chờ: T3 B đồng ý 17/12/2026, đã ghi vào tài liệu)
 
 ## Phân công
 - A: LFCC-LCNN, LiteAntiSpoofNet, AASIST-L — đo độ trễ & kích thước .tflite trên Android.
@@ -29,12 +29,12 @@ Nếu file này khác tài liệu đó → tài liệu thắng; cập nhật l�
   - Tập chấm phụ `vsasvtestmatched` = người nói G1 + G2 trong test, lọc từ điểm `vsasvtest`. EER cao hơn hẳn → học vẹt nguồn thu.
   - Thứ tự khi thiếu thời gian: T1 → T3 → T2; T2 không đủ 3 seed thì ghi số seed.
   - T1 = chấm `best.pt` 2019 LA trên `vsasvdev` / `vsasvtest` (train `la19`); T2 = train từ đầu trên pool (train `vsasv`);
-    T3 = fine-tune `best.pt` 2019 LA trên pool (train `la19-vsasv`; đề xuất A: **cùng model, seed, augment**). Notebook `kaggle/vsasv.ipynb`.
-  - T3 (đề xuất A 17/12/2026, chờ B): `common.train --init_from <best.pt 2019 LA>` chỉ nạp trọng số; optimizer, lịch lr,
+    T3 = fine-tune `best.pt` 2019 LA trên pool (train `la19-vsasv`), **cùng model, seed, augment**. Notebook `kaggle/vsasv.ipynb`.
+  - T3 (A đề xuất, B đồng ý 17/12/2026): `common.train --init_from <best.pt 2019 LA>` chỉ nạp trọng số; optimizer, lịch lr,
     epoch, early stopping mới, **giữ nguyên công thức trong `models/<model>/config.yaml`** (không thêm siêu tham số
     fine-tune). Train như T2 (`--epoch_size 25380 --class_weights train_ratio`, chọn theo dev EER `vsasvdev`, patience 10).
     md5 checkpoint nguồn ghi ở mục `init_from` của config.
-  - Augment khi train VSASV (đề xuất A, chờ B): A0 / A1 như 2019 LA; A1b cần kho Opus làm từ `vsasv_trainpool.csv` (không dùng kho 2019 LA).
+  - Augment khi train VSASV (B đồng ý 17/12/2026): A0 / A1 như 2019 LA; A1b cần kho Opus làm từ `vsasv_trainpool.csv` (không dùng kho 2019 LA).
 - Tập chấm Opus (từ 2019 LA eval, `tools/make_opus_eval.py`, cùng protocol eval, seed cố định `[3, cond, md5(file_id)]`):
   `la19evalopus16` = chỉ nén Opus 16 kbps; `la19evalnoiseopus16` = MUSAN **heldout** SNR đều 5–20 dB → Opus 16 kbps
   (đường đi thật: nhiễu rồi mới nén). Không RawBoost. md5 `manifest.csv` ghi ở `protocols/README.md`. Dùng để so A0 / A1 / A1b.

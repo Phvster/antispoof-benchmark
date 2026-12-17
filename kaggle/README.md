@@ -203,8 +203,9 @@ Quy ước: tài liệu quy ước, mục "[A] Quy ước cho VSASV bản HF 202
    (`PREV_RUN`).
 4. Chấm từ `best.pt`: `vsasvdev`, `vsasvtest` (cửa sổ; `EXPORT_FULL = True` thêm cả file), rồi `vsasvtestmatched` lọc từ
    điểm `vsasvtest` (`tools.subset_scores`). Cell 5 in EER nhanh; số chính thức: `eval/score.py` / `eval/summarize.py`.
-5. A1b trên VSASV: cần kho Opus làm từ `vsasv_trainpool.csv` (`tools/build_opus_bank.py --protocol vsasv_trainpool.csv
-   --audio_dir <train .npy> --ext .npy`); `build_opus_bank.ipynb` hiện chỉ đọc dataset 2019 LA. Cell 1 chặn kho 2019 LA.
+5. A1b trên VSASV: cần kho Opus làm từ `vsasv_trainpool.csv`: `build_opus_bank.ipynb` với `SOURCE = "vsasv"`,
+   `VSASV_TRAIN = <dataset vsasv-train>`, `MUSAN_DATASET` (CPU, ~82 giờ audio ≈ 3,5 lần 2019 LA). Nhanh hơn: 2 notebook
+   song song `VARIANTS = "0-3"` và `"4-7"` → 2 dataset → `OPUS_BANK_DATASET = "<kho 0-3>,<kho 4-7>"`. Cell 1 chặn kho 2019 LA.
 
 ## 4. t-DCF
 
