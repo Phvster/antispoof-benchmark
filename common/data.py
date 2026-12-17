@@ -106,6 +106,53 @@ class AntiSpoofDataset(Dataset):
         return torch.from_numpy(np.ascontiguousarray(x)), self.labels[i], fid
 
 
+class EpochSubsetSampler(torch.utils.data.Sampler):
+    """Mỗi epoch rút `n` mẫu từ pool train, giữ tỉ lệ thật : giả của pool, không lặp trong một epoch.
+
+    Quy ước VSASV (tài liệu, B duyệt 09/12/2026): epoch = 25.380 câu rút từ pool bằng default_rng([seed, epoch]).
+    - Số mẫu mỗi lớp: thật = floor(n * n_thật / N), giả = phần còn lại (tất định).
+    - Chọn không lặp trong từng lớp rồi xáo chung, cùng rng -> chỉ phụ thuộc (seed, epoch): resume, num_workers,
+      máy chạy không đổi kết quả. Chỉ số trả ra là chỉ số của Dataset -> cắt / augment vẫn dùng
+      default_rng([seed, epoch, idx]) như cũ.
+    Gọi set_epoch(epoch) trước mỗi epoch (common/train.py làm việc này).
+    """
+
+    def __init__(self, labels, n: int, seed: int):
+        labels = np.asarray(labels, dtype=int)
+        if not 0 < n <= len(labels):
+            raise ValueError(f"epoch_size {n} phải trong (0, {len(labels)}] (số mẫu pool)")
+        self.idx = {c: np.flatnonzero(labels == c) for c in (BONAFIDE, SPOOF)}
+        n_bona = int(n * len(self.idx[BONAFIDE]) // len(labels))
+        self.take = {BONAFIDE: n_bona, SPOOF: n - n_bona}
+        if self.take[SPOOF] > len(self.idx[SPOOF]):
+            raise ValueError("không đủ mẫu giả cho epoch_size")
+        self.n, self.seed, self.epoch = n, seed, 0
+
+    def set_epoch(self, epoch: int) -> None:
+        self.epoch = epoch
+
+    def indices(self) -> np.ndarray:
+        rng = np.random.default_rng([self.seed, self.epoch])
+        pick = [rng.choice(self.idx[c], size=self.take[c], replace=False) for c in (BONAFIDE, SPOOF)]
+        return rng.permutation(np.concatenate(pick))
+
+    def __iter__(self):
+        return iter(self.indices().tolist())
+
+    def __len__(self) -> int:
+        return self.n
+
+
+def class_ratio_weights(labels) -> list[float]:
+    """Trọng số CE theo tỉ lệ lớp: [giả, thật] = [n_thật / N, n_giả / N] (lớp ít -> nặng hơn).
+    2019 LA train cho [0.1017, 0.8983] ≈ [0.1, 0.9] cố định; VSASV pool cho ≈ [0.5, 0.5]."""
+    labels = np.asarray(labels, dtype=int)
+    n, n_bona = len(labels), int((labels == BONAFIDE).sum())
+    if n_bona == 0 or n_bona == n:
+        raise ValueError("tập train chỉ có một lớp")
+    return [n_bona / n, (n - n_bona) / n]
+
+
 def worker_init_fn(worker_id: int) -> None:
     """Seed numpy/random toàn cục trong worker (phòng khi augment sau này dùng).
     Cắt train KHÔNG dùng rng toàn cục mà dùng sample_rng([seed, epoch, idx])."""
