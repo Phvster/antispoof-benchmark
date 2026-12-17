@@ -65,4 +65,7 @@ seed 42). File giữ nguyên LF (`.gitattributes`). Các protocol khác sinh l�
 | vsasv_test.csv | 46.617 | 229 | 19.355 / 13.551 / 13.551 / 160 | `2d1221c021e32a0b284b9fee68c5fffd` |
 | vsasv_testmatched.csv | 29.587 | 33 | 2.325 / 13.551 / 13.551 / 160 | `866850fcdadc718f39902a15319d59cd` |
 
-Subset của test ghi `eval`. md5 manifest `.npy` (`prepare_vsasv.ipynb`, Cell 4): devtest _chưa có_, train _chưa có_.
+Subset của test ghi `eval`. md5 manifest `.npy` (`prepare_vsasv.ipynb`, Cell 4, REPO_REF `f82325d`, chạy Kaggle 17/12/2026; md5 protocol in ra
+khớp bảng trên): devtest `911c31ae44c457d6c158021b972163fa` (68.068 câu, tar 12 GB), train `9bff84e69751429f511cea76f08fe0cf`
+(45.920 câu, tar 8,9 GB). Kaggle Datasets: `vsasv-devtest`, `vsasv-train` (của A, chia sẻ riêng; VSASV là CC-BY-NC-4.0, gated
+— không để public). AP: 100% file lệch lưới int16 trên HF (sai số làm tròn RMS ≈ 0,29 LSB) — đang kiểm |AP − VC|.
