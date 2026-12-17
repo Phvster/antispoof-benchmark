@@ -46,3 +46,23 @@ của từng file), nên không phụ thuộc cách nén FLAC.
 |---|---|---|---|
 | la19evalopus16 | Opus 16 kbps | 71.237 | _chưa có_ |
 | la19evalnoiseopus16 | MUSAN heldout SNR 5–20 dB → Opus 16 kbps | 71.237 | _chưa có_ |
+
+## VSASV bản HF 2024 (`convert_vsasv.py`)
+
+Repo HF `hustep-lab/VSASV-Dataset`, revision `92de668616780ed4f3d7f58a82262f82b56b4557`. Quy ước: tài liệu quy ước, mục
+"[A] Quy ước cho VSASV bản HF 2024" (B duyệt 09/12/2026). Sinh từ `meta_all.csv.gz` của `tools/inspect_vsasv.py`:
+`python -m protocols.convert_vsasv --meta <meta_all.csv.gz> --out_dir <dir> --speakers_ref protocols/vsasv_speakers.csv`.
+
+`vsasv_speakers.csv` (`speaker_id,group,split,n_utts`) được commit: là danh sách người nói từng tập (chia theo nhóm G1/G2/G3,
+seed 42). File giữ nguyên LF (`.gitattributes`). Các protocol khác sinh lại được, script dừng nếu khác số liệu dưới đây.
+
+| File | Câu | Người nói | Thật / VC / AP / replay | md5 (sinh local 09/12 từ meta khảo sát 08/12) |
+|---|---|---|---|---|
+| vsasv_speakers.csv | – | 1.141 | – | `4c61899a551afa6860d320727af972cf` |
+| vsasv_train.csv | 152.895 | 820 | 71.547 / 40.414 / 40.414 / 520 | `8f2c8357f66ce518f0784ae902c1b2b7` |
+| vsasv_trainpool.csv | 45.920 | 820 | 23.320 / 11.040 / 11.040 / 520 | `e70226b07a99481eda926f895d31ae39` |
+| vsasv_dev.csv | 21.451 | 92 | 7.403 / 6.984 / 6.984 / 80 | `c9f38915c10aaa3159da61abe18d9d0a` |
+| vsasv_test.csv | 46.617 | 229 | 19.355 / 13.551 / 13.551 / 160 | `2d1221c021e32a0b284b9fee68c5fffd` |
+| vsasv_testmatched.csv | 29.587 | 33 | 2.325 / 13.551 / 13.551 / 160 | `866850fcdadc718f39902a15319d59cd` |
+
+Subset của test ghi `eval`. md5 manifest `.npy` (`prepare_vsasv.ipynb`, Cell 4): devtest _chưa có_, train _chưa có_.

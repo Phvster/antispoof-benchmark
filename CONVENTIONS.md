@@ -14,10 +14,20 @@ Nếu file này khác tài liệu đó → tài liệu thắng; cập nhật l�
 | Bộ | Train | Dev | Test |
 |---|---|---|---|
 | ASVspoof 2019 LA | train chính thức | dev chính thức | eval chính thức (71.237 file) |
-| VSASV (ghi rõ bản HF 2024 hay VLSP 2025) | train trừ dev | 10% người nói của train, seed 42 | test chính thức |
+| VSASV bản HF 2024 (revision 92de668) | pool train (40 thật / 200 mỗi loại giả mỗi người nói) | 10% người nói còn lại, theo nhóm | 20% người nói, theo nhóm |
 | In-the-Wild | – | – | toàn bộ (chỉ thử tổng quát) |
 | LiveKit tự thu | tùy thí nghiệm | tách theo người nói | tách theo người nói |
 
+- VSASV bản HF 2024 (B duyệt 09/12/2026, `protocols/convert_vsasv.py`, `tools/decode_vsasv.py`):
+  - Không có test chính thức. Người nói chia 3 nhóm: G1 = thật + VC + AP (144), G2 = thật + replay (19), G3 = chỉ thật (978).
+    Mỗi nhóm, seed 42, xếp theo số câu: test 1/khối 5, dev 1/khối 10 số còn lại. Danh sách: `protocols/vsasv_speakers.csv`.
+  - attack_id: `vc` / `ap` / `replay`. Không có TTS.
+  - VC 40 kHz → 16 kHz `resample_poly(2, 5)`; mọi loại làm tròn `round(x·32768)`, cắt, lưu `.npy` int16.
+  - Pool train: tối đa 40 câu thật + 200 câu mỗi loại giả / người nói, chọn ngẫu nhiên seed 42 (45.920 câu). Dev / test đủ.
+  - Mỗi epoch rút 25.380 câu từ pool bằng `default_rng([seed, epoch])`, giữ tỉ lệ thật : giả (cần sampler trong `common/`).
+  - Trọng số loss theo tỉ lệ lớp của tập train (≈ `[0.5, 0.5]` với pool), áp cho mọi model.
+  - Tập chấm phụ `vsasvtestmatched` = người nói G1 + G2 trong test, lọc từ điểm `vsasvtest`. EER cao hơn hẳn → học vẹt nguồn thu.
+  - Thứ tự khi thiếu thời gian: T1 → T3 → T2; T2 không đủ 3 seed thì ghi số seed.
 - Tập chấm Opus (từ 2019 LA eval, `tools/make_opus_eval.py`, cùng protocol eval, seed cố định `[3, cond, md5(file_id)]`):
   `la19evalopus16` = chỉ nén Opus 16 kbps; `la19evalnoiseopus16` = MUSAN **heldout** SNR đều 5–20 dB → Opus 16 kbps
   (đường đi thật: nhiễu rồi mới nén). Không RawBoost. md5 `manifest.csv` ghi ở `protocols/README.md`. Dùng để so A0 / A1 / A1b.
