@@ -24,6 +24,12 @@ VSASV (tài liệu quy ước, mục VSASV, B duyệt 09/12/2026) — hai tuỳ 
   ≈ [0.5, 0.5]). Mặc định `fixed` = CLASS_WEIGHTS [0.1, 0.9] (2019 LA).
 Đặt một trong hai -> config có mục `sampling` (ghi vào config_used.yaml, env.json, checkpoint); resume khác -> LỖI.
 
+T3 (fine-tune 2019 LA -> VSASV, tài liệu quy ước mục VSASV): `--init_from <best.pt của run 2019 LA>` chỉ nạp TRỌNG SỐ
+model (strict) trước epoch 0; optimizer, lịch lr, epoch, early stopping đều mới, giữ nguyên công thức trong config model
+(A chốt 17/12/2026: không thêm siêu tham số fine-tune). Mục `model` của config phải giống hệt checkpoint nguồn.
+Ghi mục `init_from` (md5 checkpoint, seed / epoch / dev EER / augment / md5 protocol train nguồn) vào config; resume với
+init_from khác last.pt -> LỖI.
+
 Ví dụ:
   python -m common.train --config models/aasist_l/config.yaml --seed 0 --out_dir runs/aasist_l_seed0 \
       --train_protocol protocols/asvspoof2019_la_train.csv --train_audio_dir <...>/train \
@@ -221,6 +227,23 @@ def write_log(history: list[dict], path: str) -> None:
     os.replace(tmp, path)
 
 
+def load_init(model: nn.Module, path: str, cfg: dict, seed: int) -> dict:
+    """T3: nạp trọng số model từ best.pt của run khác (strict). Trả về mục `init_from` để ghi vào config."""
+    ck = torch.load(path, map_location="cpu", weights_only=False)
+    src = ck.get("config") or {}
+    if src.get("model") != cfg["model"]:
+        raise ValueError(f"--init_from {path}: mục model khác config hiện tại: {src.get('model')} != {cfg['model']}")
+    model.load_state_dict(ck["model"])
+    if ck.get("seed") != seed:
+        warnings.warn(f"--init_from seed {ck.get('seed')} != --seed {seed} (quy ước: T3 seed k fine-tune từ seed k)")
+    sdata = src.get("data") or {}
+    return {"md5": md5sum(path), "seed": ck.get("seed"), "epoch": ck.get("epoch"),
+            "dev_eer": None if ck.get("dev_eer") is None else round(float(ck["dev_eer"]), 6),
+            "aug": (src.get("augment") or {}).get("name", "A0"),
+            "train_protocol": os.path.basename(str(sdata.get("train_protocol", ""))),
+            "sampling": src.get("sampling")}
+
+
 def parse_args(argv=None):
     ap = argparse.ArgumentParser(description="Train chung (weighted CE, chọn theo dev EER, resume)")
     ap.add_argument("--config", required=True)
@@ -238,6 +261,8 @@ def parse_args(argv=None):
                     help="VSASV: số mẫu rút từ pool mỗi epoch (25380); không đặt = cả tập train")
     ap.add_argument("--class_weights", choices=WEIGHT_MODES, default="fixed",
                     help="fixed = [0.1, 0.9] (2019 LA); train_ratio = theo tỉ lệ lớp của protocol train (VSASV)")
+    ap.add_argument("--init_from", default=None,
+                    help="T3: best.pt của run 2019 LA; chỉ nạp trọng số model, optimizer/lr/epoch mới")
     ap.add_argument("--musan_dir", default=None, help="A1/A1b: thư mục có musan_train.npy + musan_train_index.csv")
     ap.add_argument("--opus_bank_dir", default=None,
                     help="A1b: thư mục kho Opus (tools/build_opus_bank.py); nhiều thư mục cách nhau bằng dấu phẩy")
@@ -291,10 +316,14 @@ def main(argv=None) -> dict:
 
     if "sampling" in cfg:
         raise ValueError("config model không được có mục `sampling`; dùng --epoch_size / --class_weights")
+    if "init_from" in cfg:
+        raise ValueError("config model không được có mục `init_from`; dùng --init_from")
 
     set_seed(args.seed)
     model = build_model(cfg["model"]).to(device)
     n_params = count_params(model)
+    if args.init_from:
+        cfg["init_from"] = load_init(model, args.init_from, cfg, args.seed)
 
     train_ds = AntiSpoofDataset(dcfg["train_protocol"], dcfg["train_audio_dir"], dcfg["ext"],
                                 mode="train", seed=args.seed, augment=augment)
@@ -330,6 +359,10 @@ def main(argv=None) -> dict:
         ck = torch.load(p("last.pt"), map_location="cpu", weights_only=False)
         if ck["seed"] != args.seed:
             raise ValueError(f"last.pt có seed {ck['seed']} != --seed {args.seed}")
+        ck_init = ((ck.get("config") or {}).get("init_from") or {}).get("md5")
+        if ck_init != (cfg.get("init_from") or {}).get("md5"):
+            raise ValueError(f"init_from khác last.pt: md5 {ck_init} != {(cfg.get('init_from') or {}).get('md5')}; "
+                             "dùng out_dir khác")
         ck_smp = (ck.get("config") or {}).get("sampling")
         if ck_smp != cfg.get("sampling"):
             raise ValueError(f"sampling khác last.pt: {ck_smp} != {cfg.get('sampling')} "
@@ -365,7 +398,8 @@ def main(argv=None) -> dict:
                 "NB_SAMP": NB_SAMP, "CLASS_WEIGHTS": weights, "MAX_EPOCHS": MAX_EPOCHS,
                 "PATIENCE": PATIENCE, "steps_per_epoch": steps_per_epoch,
                 "n_train": len(train_ds), "n_dev": len(dev_ds), "aug": args.aug,
-                "augment": cfg.get("augment"), "sampling": cfg.get("sampling")}, p("env.json"))
+                "augment": cfg.get("augment"), "sampling": cfg.get("sampling"),
+                "init_from": cfg.get("init_from")}, p("env.json"))
     print(f"model={cfg['model'].get('name')} aug={args.aug} params={n_params} device={device} "
           f"train={len(train_ds)} dev={len(dev_ds)} bs={bs} steps/epoch={steps_per_epoch}")
 

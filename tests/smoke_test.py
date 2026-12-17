@@ -225,3 +225,46 @@ def test_vsasv_sampling_resume_matches_continuous(setup, monkeypatch):
     run(setup, c)
     env = json.loads((c / "env.json").read_text(encoding="utf-8"))
     assert env["sampling"] is None and env["CLASS_WEIGHTS"] == [0.1, 0.9]
+
+
+# ---------------------------------------------------------------- VSASV T3: --init_from
+def test_init_from_loads_weights_resumes_and_rejects_mismatch(setup, monkeypatch):
+    import torch
+    monkeypatch.setattr(train_mod, "MAX_EPOCHS", 2)
+    src = setup["tmp"] / "init_src"
+    assert run(setup, src)["state"] == "finished"
+    best = str(src / "best.pt")
+    w_src = torch.load(best, map_location="cpu", weights_only=False)["model"]
+
+    # chỉ nạp trọng số: trước bước optimizer đầu tiên, model = trọng số nguồn
+    loaded = {}
+    orig = train_mod.load_init
+
+    def spy(model, path, cfg, seed):
+        info = orig(model, path, cfg, seed)
+        loaded.update({k: v.clone() for k, v in model.state_dict().items()})
+        return info
+    monkeypatch.setattr(train_mod, "load_init", spy)
+    extra = ("--epoch_size", "8", "--class_weights", "train_ratio", "--init_from", best)
+    a, b = setup["tmp"] / "init_continuous", setup["tmp"] / "init_resumed"
+    assert run(setup, a, *extra)["state"] == "finished"
+    assert all(torch.equal(loaded[k], w_src[k]) for k in w_src)
+    # epoch, lr, early stopping mới; resume giống hệt chạy liền
+    log = read_log(a / "log.csv")
+    assert [r["epoch"] for r in log] == ["0", "1"] and float(log[0]["lr"]) == TINY_CFG["optim"]["base_lr"]
+    assert run(setup, b, *extra, "--max_minutes", "1e-6")["state"] == "paused"
+    assert run(setup, b, *extra)["state"] == "finished"
+    assert read_log(a / "log.csv") == read_log(b / "log.csv")
+    env = json.loads((a / "env.json").read_text(encoding="utf-8"))
+    from common.data import md5sum
+    assert env["init_from"]["md5"] == md5sum(best) and env["init_from"]["aug"] == "A0"
+    assert env["init_from"]["train_protocol"] == "asvspoof2019_la_train.csv"
+    # resume không có / khác init_from -> lỗi
+    with pytest.raises(ValueError, match="init_from"):
+        run(setup, a, "--epoch_size", "8", "--class_weights", "train_ratio")
+    # checkpoint nguồn khác kiến trúc -> lỗi
+    other = setup["tmp"] / "tiny8.yaml"
+    other.write_text(yaml.safe_dump({**TINY_CFG, "model": {**TINY_CFG["model"], "args": {"channels": 8}}}))
+    with pytest.raises(ValueError, match="mục model khác"):
+        train_mod.main(["--config", str(other), "--seed", "0", "--out_dir", str(setup["tmp"] / "init_bad"),
+                        "--limit_batches", "3", "--num_workers", "0", *setup["data"], "--init_from", best])

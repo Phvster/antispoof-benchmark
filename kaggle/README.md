@@ -8,6 +8,7 @@
 | `build_opus_bank.ipynb` | None (CPU) | cho A1b: kho Opus làm sẵn từ tập train; 2 tập chấm Opus từ 2019 LA eval |
 | `inspect_vsasv.ipynb` | None (CPU) | VSASV bản HF 2024: khảo sát cấu trúc (chỉ đọc) → `meta_all.csv.gz` |
 | `prepare_vsasv.ipynb` | None (CPU) | VSASV bản HF 2024: protocol chung + `.npy` int16 trong tar (2 lần: `devtest`, `train`) |
+| `vsasv.ipynb` | **GPU T4 ×2** | VSASV: hàng đợi (model, seed, augment, T1/T2/T3) cho mọi model — chấm checkpoint 2019 LA, fine-tune, train từ đầu |
 
 Cả hai cần **Internet: bật**. Chạy bằng **Save Version → Save & Run All (Commit)**. Không chạy tay từng cell,
 vì phiên tương tác bị ngắt khi đóng tab.
@@ -180,6 +181,30 @@ Quy ước: tài liệu quy ước, mục "[A] Quy ước cho VSASV bản HF 202
 5. Dùng: `tar -xf vsasv_<PART>.tar -C /tmp/vsasv` → `--audio_dir /tmp/vsasv/{train,dev,test} --ext .npy`; train bằng
    `vsasv_trainpool.csv`, dev `vsasv_dev.csv`; chấm `vsasv_test.csv` (tên test `vsasvtest`), rồi lọc điểm theo
    `vsasv_testmatched.csv` (tên `vsasvtestmatched`, không chạy model lại).
+
+## 3g. VSASV — chấm / train T1, T2, T3 (`vsasv.ipynb`, mọi model)
+
+Quy ước: tài liệu quy ước, mục "[A] Quy ước cho VSASV bản HF 2024". Model bất kỳ có `models/<model>/config.yaml`
+(rawnet2, aasist, aasist_l, lfcc_lcnn; xlsr_aasist khi đã gộp nhánh của B).
+
+| T | Việc | Tên train trong file điểm | Input cần |
+|---|---|---|---|
+| T1 | chấm `best.pt` 2019 LA, không train (~15 phút/việc) | `la19` | dataset `devtest` + output run 2019 LA |
+| T3 | fine-tune `best.pt` 2019 LA cùng (model, seed, augment) | `la19-vsasv` | + dataset `train` |
+| T2 | train từ đầu trên pool | `vsasv` | dataset `devtest` + `train` |
+
+1. Input: 2 dataset của `prepare_vsasv.ipynb` (`devtest`, `train`; dạng `.tar` hay Kaggle đã giải nén đều được, notebook
+   tự tìm), output notebook train 2019 LA (có `runs/<model>[_<aug>]_seed<k>/best.pt`) cho T1 / T3, MUSAN nếu A1 / A1b.
+2. Cell 0: `REPO_REF`, `VSASV_DEVTEST`, `VSASV_TRAIN`, `LA_RUNS` (nhiều thư mục: dấu phẩy; tên run khác thì dùng `LA_CKPT`),
+   `JOBS = [(model, seed, aug, "T1" | "T2" | "T3"), ...]`. Cell 1 kiểm tra **trước khi dùng GPU**: md5 4 protocol
+   đúng bản đã chốt (`protocols/README.md`), đủ từng file `.npy`, checkpoint 2019 LA đúng seed + augment + protocol train.
+3. Train: `--epoch_size 25380 --class_weights train_ratio`, dev `vsasvdev`; T3 thêm `--init_from <best.pt 2019 LA>`
+   (chỉ nạp trọng số, optimizer / lr / epoch mới). Thư mục run `runs/<model>_<T>_<aug>_seed<k>`, resume như notebook 2019 LA
+   (`PREV_RUN`).
+4. Chấm từ `best.pt`: `vsasvdev`, `vsasvtest` (cửa sổ; `EXPORT_FULL = True` thêm cả file), rồi `vsasvtestmatched` lọc từ
+   điểm `vsasvtest` (`tools.subset_scores`). Cell 5 in EER nhanh; số chính thức: `eval/score.py` / `eval/summarize.py`.
+5. A1b trên VSASV: cần kho Opus làm từ `vsasv_trainpool.csv` (`tools/build_opus_bank.py --protocol vsasv_trainpool.csv
+   --audio_dir <train .npy> --ext .npy`); `build_opus_bank.ipynb` hiện chỉ đọc dataset 2019 LA. Cell 1 chặn kho 2019 LA.
 
 ## 4. t-DCF
 
